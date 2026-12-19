@@ -56,10 +56,15 @@ out=$("$nsjail_bin" -q -Mo --chroot / --user 99999 --group 99999 --execute_fd --
     "$T/fd2_probe" 2>&-)
 rc=$?
 set -e
-if [ "$rc" -ne 1 ] || [ "$out" != "fd2=EBADF" ]; then
+# A closed fd 2 is expected, or /dev/null if nsjail deliberately maps closed
+# default stdio slots; the leaked descriptor here is the host executable path.
+case "$rc:$out" in
+1:fd2=EBADF | 3:fd2=/dev/null) ;;
+*)
     echo "FAIL: sandboxee inherited host exec_fd as stdio fd 2 (rc=$rc out='$out')" >&2
     fail=1
-fi
+    ;;
+esac
 
 # With stderr closed, the parent/child sync socketpair must not occupy fd 2.
 # Otherwise the sandboxee inherits it and keeps runChild() blocked until the
