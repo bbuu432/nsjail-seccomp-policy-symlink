@@ -23,7 +23,7 @@ jobs:
           rc=$?
           set -e
           echo "test_script_rc=$rc"
-          if grep -q 'Mapping count must be at least 1' cmdline.cc; then
+          if grep -q 'must be at least 1' cmdline.cc; then
             test "$rc" -eq 0
           else
             test "$rc" -eq 1
