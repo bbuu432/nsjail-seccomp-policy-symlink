@@ -47,36 +47,61 @@ expect_rejected() {
     fi
 }
 
-cat > "$T/traffic.cfg" <<'EOF'
+cat > "$T/traffic.cfg" <<'CFG'
 mode: ONCE
 traffic_rule {
     proto: TCP
     dport: 80
     action: DROP
 }
-EOF
+CFG
 expect_rejected traffic "traffic_rule requires CLONE_NEWNET" \
     --config "$T/traffic.cfg" $NO_NS_AND_NET -- /bin/true
 
-cat > "$T/iface_own.cfg" <<'EOF'
+cat > "$T/iface_own.cfg" <<'CFG'
 mode: ONCE
 iface_own: "lo"
-EOF
+CFG
 expect_rejected iface_own "iface_own requires CLONE_NEWNET" \
     --config "$T/iface_own.cfg" $NO_NS_AND_NET -- /bin/true
 
-cat > "$T/macvlan.cfg" <<'EOF'
+cat > "$T/macvlan.cfg" <<'CFG'
 mode: ONCE
 macvlan_iface: "lo"
-EOF
+CFG
 expect_rejected macvlan_iface "macvlan_iface requires CLONE_NEWNET" \
     --config "$T/macvlan.cfg" $NO_NS_AND_NET -- /bin/true
 
-cat > "$T/execve_user_net.cfg" <<'EOF'
+cat > "$T/user_net.cfg" <<'CFG'
+mode: ONCE
+user_net {}
+CFG
+expect_rejected user_net "user_net requires CLONE_NEWNET" \
+    --config "$T/user_net.cfg" $NO_NS_AND_NET -- /bin/true
+
+cat > "$T/execve_user_net.cfg" <<'CFG'
 mode: EXECVE
 user_net {}
-EOF
+CFG
 expect_rejected execve_user_net "user_net is not supported in MODE_STANDALONE_EXECVE" \
     --config "$T/execve_user_net.cfg" $NO_NS -- /bin/true
+
+cat > "$T/execve_iface_own.cfg" <<'CFG'
+mode: EXECVE
+iface_own: "lo"
+CFG
+expect_rejected execve_iface_own "iface_own is not supported in MODE_STANDALONE_EXECVE" \
+    --config "$T/execve_iface_own.cfg" $NO_NS -- /bin/true
+
+cat > "$T/execve_macvlan.cfg" <<'CFG'
+mode: EXECVE
+macvlan_iface: "lo"
+CFG
+expect_rejected execve_macvlan "macvlan_iface is not supported in MODE_STANDALONE_EXECVE" \
+    --config "$T/execve_macvlan.cfg" $NO_NS -- /bin/true
+
+# Also exercise the command-line form rather than only config parsing.
+expect_rejected cli_iface_own "iface_own requires CLONE_NEWNET" \
+    --iface_own lo $NO_NS_AND_NET -- /bin/true
 
 echo "reject_unapplied_net_config_test: PASS"
