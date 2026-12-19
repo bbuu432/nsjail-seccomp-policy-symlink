@@ -36,6 +36,7 @@ expect_rejected() {
         cat "$log" >&2
         exit 1
     fi
+    echo "DEBUG-LOG-$name:"; cat "$log"
 }
 
 cat > "$T/missing_pasta.cfg" <<'CFG'
