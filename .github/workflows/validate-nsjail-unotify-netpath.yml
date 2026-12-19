@@ -1,0 +1,32 @@
+name: validate-nsjail-unotify-netpath
+
+on:
+  workflow_dispatch:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libprotobuf-dev protobuf-compiler libnl-route-3-dev autoconf bison flex libtool git
+      - name: Build nsjail and unotify syscall test
+        run: make -j"$(nproc)" nsjail tests/unotify_syscall_test
+      - name: Existing cmdline test suite
+        run: make test-cmdline
+      - name: Validate AF_UNIX net_path jail containment
+        run: |
+          set +e
+          sudo ./tests/unotify_syscall_test
+          rc=$?
+          set -e
+          echo "test_binary_rc=$rc"
+          if grep -q 'getStatInfoInJailRoot' unotify/syscall.cc; then
+            test "$rc" -eq 0
+          else
+            test "$rc" -ne 0
+          fi
