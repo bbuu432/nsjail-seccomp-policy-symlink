@@ -219,6 +219,11 @@ static bool moveToNs(
 }
 #endif
 
+[[noreturn]] static void pastaStartupFail(int err_pipe, int err) {
+	util::writeToFd(err_pipe, &err, sizeof(err));
+	_exit(EXIT_FAILURE);
+}
+
 static void pastaProcess(nsj_t* nsj, int pid, int err_pipe) {
 	std::string pid_str = std::to_string(pid);
 	std::vector<const char*> argv;
@@ -226,6 +231,12 @@ static void pastaProcess(nsj_t* nsj, int pid, int err_pipe) {
 	argv.push_back("pasta");
 	argv.push_back("-f");
 	argv.push_back("-q");
+
+	if (!nsj->njc.user_net().pasta().ip4_enabled() &&
+	    !nsj->njc.user_net().pasta().ip6_enabled()) {
+		LOG_E("Both IPv4 and IPv6 disabled for user networking");
+		pastaStartupFail(err_pipe, EINVAL);
+	}
 
 	if (nsj->njc.user_net().pasta().nat()) {
 		if (!nsj->njc.user_net().pasta().enable_ip4_dhcp()) {
@@ -287,11 +298,6 @@ static void pastaProcess(nsj_t* nsj, int pid, int err_pipe) {
 			}
 		}
 
-		if (!nsj->njc.user_net().pasta().ip4_enabled() &&
-		    !nsj->njc.user_net().pasta().ip6_enabled()) {
-			LOG_E("Both IPv4 and IPv6 disabled for user networking");
-			_exit(EXIT_FAILURE);
-		}
 		if (!nsj->njc.user_net().pasta().ip4_enabled()) {
 			argv.push_back("-6");
 		}
@@ -331,20 +337,24 @@ static void pastaProcess(nsj_t* nsj, int pid, int err_pipe) {
 
 	int nullfd = TEMP_FAILURE_RETRY(open("/dev/null", O_RDWR));
 	if (nullfd == -1) {
+		const int saved_errno = errno;
 		PLOG_E("Cannot open '/dev/null' - O_RDWR");
-		_exit(EXIT_FAILURE);
+		pastaStartupFail(err_pipe, saved_errno);
 	}
 	if (TEMP_FAILURE_RETRY(dup2(nullfd, STDIN_FILENO)) == -1) {
+		const int saved_errno = errno;
 		PLOG_E("Cannot dup2('/dev/null', fd=%d)", STDIN_FILENO);
-		_exit(EXIT_FAILURE);
+		pastaStartupFail(err_pipe, saved_errno);
 	}
 	if (TEMP_FAILURE_RETRY(dup2(nullfd, STDOUT_FILENO)) == -1) {
+		const int saved_errno = errno;
 		PLOG_E("Cannot dup2('/dev/null', fd=%d)", STDOUT_FILENO);
-		_exit(EXIT_FAILURE);
+		pastaStartupFail(err_pipe, saved_errno);
 	}
 	if (TEMP_FAILURE_RETRY(dup2(nullfd, STDERR_FILENO)) == -1) {
+		const int saved_errno = errno;
 		PLOG_E("Cannot dup2('/dev/null', fd=%d)", STDERR_FILENO);
-		_exit(EXIT_FAILURE);
+		pastaStartupFail(err_pipe, saved_errno);
 	}
 	if (nullfd > STDERR_FILENO) {
 		close(nullfd);
