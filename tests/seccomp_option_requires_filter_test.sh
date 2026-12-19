@@ -42,7 +42,7 @@ expect_rejected() {
     fi
 }
 
-expect_rejected cli_report "seccomp_unotify_report requires seccomp_unotify" \
+expect_rejected cli_report "requires --seccomp_unotify" \
     -q -Mo $NO_NS --seccomp_unotify_report "$T/report" -- /bin/true
 expect_rejected cli_log "seccomp_log requires a seccomp policy" \
     -q -Mo $NO_NS --seccomp_log -- /bin/true
@@ -71,7 +71,7 @@ clone_newcgroup: false
 seccomp_log: true
 CFG
 
-expect_rejected cfg_report "seccomp_unotify_report requires seccomp_unotify" \
+expect_rejected cfg_report "requires --seccomp_unotify" \
     -q -Mo --config "$T/report.cfg" -- /bin/true
 expect_rejected cfg_log "seccomp_log requires a seccomp policy" \
     -q -Mo --config "$T/log.cfg" -- /bin/true
