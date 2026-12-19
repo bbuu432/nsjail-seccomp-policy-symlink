@@ -1,0 +1,52 @@
+#!/bin/sh
+# Closed default stdio descriptors must not be repossessed by nsjail's
+# internal file descriptors and handed to the sandboxee.
+set -eu
+
+nsjail_bin=${1:-./nsjail}
+if [ ! -x "$nsjail_bin" ]; then
+    echo "FAIL: nsjail binary not found at '$nsjail_bin'" >&2
+    exit 1
+fi
+if [ "$(id -u)" -ne 0 ]; then
+    echo "SKIP: requires root"
+    exit 77
+fi
+
+fail=0
+
+# With stderr closed, --execute_fd must not open the executable into fd 2.
+# If it does, containMakeFdsCOE clears FD_CLOEXEC on fd 2 and the sandboxee
+# inherits an O_PATH descriptor for the host executable.
+set +e
+out=$("$nsjail_bin" -q -Mo --chroot / --user 99999 --group 99999 --execute_fd -- \
+    /bin/sh -c 'target=$(readlink /proc/self/fd/2 2>/dev/null || true); if [ -n "$target" ]; then echo "LEAK:$target"; exit 1; fi; echo OK' 2>&-)
+rc=$?
+set -e
+if [ "$rc" -ne 0 ] || [ "$out" != "OK" ]; then
+    echo "FAIL: sandboxee inherited host exec_fd as stdio fd 2 (rc=$rc out='$out')" >&2
+    fail=1
+fi
+
+# With stderr closed, the parent/child sync socketpair must not occupy fd 2.
+# Otherwise the sandboxee inherits it and keeps runChild() blocked until the
+# sandboxee exits, bypassing --time_limit enforcement.
+start=$(date +%s)
+set +e
+"$nsjail_bin" -q -Mo --chroot / --user 99999 --group 99999 --time_limit 1 -- \
+    /bin/sleep 6 >/dev/null 2>&-
+rc=$?
+set -e
+end=$(date +%s)
+elapsed=$((end - start))
+echo "time_limit check: rc=$rc elapsed=${elapsed}s"
+if [ "$rc" -eq 0 ] || [ "$elapsed" -gt 4 ]; then
+    echo "FAIL: --time_limit=1 was not enforced with stderr closed (rc=$rc elapsed=${elapsed}s)" >&2
+    fail=1
+fi
+
+if [ "$fail" -ne 0 ]; then
+    echo "closed_stdio_internal_fd_test: FAIL" >&2
+    exit 1
+fi
+echo "closed_stdio_internal_fd_test: PASS"
