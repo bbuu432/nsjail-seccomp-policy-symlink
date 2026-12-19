@@ -23,7 +23,7 @@ jobs:
           rc=$?
           set -e
           echo "test_script_rc=$rc"
-          if grep -q 'refusing to fall back to unverified source path' mnt_newapi.cc; then
+          if grep -q 'refusing to fall back to' mnt_newapi.cc; then
             test "$rc" -eq 0
           else
             test "$rc" -eq 1
