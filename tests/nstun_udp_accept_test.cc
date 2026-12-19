@@ -10,6 +10,7 @@
 #include "nstun/core.h"
 #include "nstun/net_defs.h"
 #include "nstun/nstun.h"
+#include "nstun/tcp.h"
 #include "nstun/udp.h"
 
 static int failures = 0;
