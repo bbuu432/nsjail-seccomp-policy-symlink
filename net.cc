@@ -220,7 +220,9 @@ static bool moveToNs(
 #endif
 
 [[noreturn]] static void pastaStartupFail(int err_pipe, int err) {
-	util::writeToFd(err_pipe, &err, sizeof(err));
+	if (!util::writeToFd(err_pipe, &err, sizeof(err))) {
+		_exit(EXIT_FAILURE);
+	}
 	_exit(EXIT_FAILURE);
 }
 
