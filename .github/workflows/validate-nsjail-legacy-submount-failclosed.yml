@@ -1,0 +1,30 @@
+name: validate-nsjail-legacy-submount-failclosed
+
+on:
+  workflow_dispatch:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libprotobuf-dev protobuf-compiler libnl-route-3-dev autoconf bison flex libtool git
+      - name: Build nsjail
+        run: make -j"$(nproc)" nsjail
+      - name: Validate legacy nested submount fail-closed
+        run: |
+          set +e
+          sudo sh tests/legacy_submount_failclosed_test.sh ./nsjail
+          rc=$?
+          set -e
+          echo "test_script_rc=$rc"
+          if grep -q 'Failed to apply mount flags to nested mount' mnt_legacy.cc; then
+            test "$rc" -eq 0
+          else
+            test "$rc" -eq 1
+          fi
