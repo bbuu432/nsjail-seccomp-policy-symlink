@@ -17,13 +17,14 @@ fail=0
 
 # With stderr closed, --execute_fd must not open the executable into fd 2.
 # If it does, containMakeFdsCOE clears FD_CLOEXEC on fd 2 and the sandboxee
-# inherits an O_PATH descriptor for the host executable.
+# inherits an O_PATH descriptor for the host executable.  Run readlink as the
+# sandboxee directly so no shell can reopen a closed stderr before probing.
 set +e
 out=$("$nsjail_bin" -q -Mo --chroot / --user 99999 --group 99999 --execute_fd -- \
-    /bin/sh -c 'if readlink /proc/self/fd/2; then exit 1; fi; echo OK' 2>&-)
+    /bin/readlink /proc/self/fd/2 2>&-)
 rc=$?
 set -e
-if [ "$rc" -ne 0 ] || [ "$out" != "OK" ]; then
+if [ "$rc" -ne 1 ] || [ -n "$out" ]; then
     echo "FAIL: sandboxee inherited host exec_fd as stdio fd 2 (rc=$rc out='$out')" >&2
     fail=1
 fi
