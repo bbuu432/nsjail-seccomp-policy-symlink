@@ -37,7 +37,8 @@ long syscall(long number, ...) {
 	va_end(ap);
 
 	if (number == __NR_open_tree) {
-		const long dfd = (long)a0;
+		/* Callers pass int dirfds (AT_FDCWD is -100), so sign-extend. */
+		const int dfd = (int)a0;
 		const char* path = (const char*)a1;
 		const unsigned int flags = (unsigned int)a2;
 		/* Simulate a kernel where open_tree(fd, "", AT_EMPTY_PATH) is unsupported. */
