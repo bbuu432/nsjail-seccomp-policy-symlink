@@ -220,7 +220,9 @@ static bool moveToNs(
 #endif
 
 [[noreturn]] static void pastaStartupFail(int err_pipe, int err) {
-	util::writeToFd(err_pipe, &err, sizeof(err));
+	LOG_W("DEBUG pastaStartupFail fd=%d err=%d", err_pipe, err);
+	bool w = util::writeToFd(err_pipe, &err, sizeof(err));
+	LOG_W("DEBUG pastaStartupFail write=%d", (int)w);
 	_exit(EXIT_FAILURE);
 }
 
@@ -417,6 +419,7 @@ static bool spawnPasta(nsj_t* nsj, int pid) {
 	close(sv[1]);
 	int err;
 	const ssize_t bytes = util::readFromFd(sv[0], &err, sizeof(err));
+	LOG_W("DEBUG spawnPasta read bytes=%zd err=%d", bytes, bytes == 4 ? err : -1);
 	if (bytes == -1) {
 		PLOG_E("Cannot read pasta startup status");
 	}
