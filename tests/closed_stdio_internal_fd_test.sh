@@ -20,7 +20,7 @@ fail=0
 # inherits an O_PATH descriptor for the host executable.
 set +e
 out=$("$nsjail_bin" -q -Mo --chroot / --user 99999 --group 99999 --execute_fd -- \
-    /bin/sh -c 'target=$(readlink /proc/self/fd/2 || true); if [ -n "$target" ]; then echo "LEAK:$target"; exit 1; fi; echo OK' 2>&-)
+    /bin/sh -c 'if readlink /proc/self/fd/2; then exit 1; fi; echo OK' 2>&-)
 rc=$?
 set -e
 if [ "$rc" -ne 0 ] || [ "$out" != "OK" ]; then
