@@ -1,0 +1,32 @@
+name: validate-nsjail-udp-accept
+
+on:
+  workflow_dispatch:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libprotobuf-dev protobuf-compiler libnl-route-3-dev autoconf bison flex libtool git
+      - name: Build nsjail and UDP accept test
+        run: make -j"$(nproc)" nsjail tests/nstun_udp_accept_test
+      - name: Existing cmdline test suite
+        run: make test-cmdline
+      - name: Validate HOST_TO_GUEST UDP accept address checks
+        run: |
+          set +e
+          ./tests/nstun_udp_accept_test
+          rc=$?
+          set -e
+          echo "test_binary_rc=$rc"
+          if grep -q 'target_guest_ip4' nstun/udp.cc; then
+            test "$rc" -eq 0
+          else
+            test "$rc" -ne 0
+          fi
