@@ -1,0 +1,32 @@
+name: validate-nsjail-exec-bin-cli-override
+
+on:
+  workflow_dispatch:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libprotobuf-dev protobuf-compiler libnl-route-3-dev autoconf bison flex libtool git
+      - name: Build nsjail
+        run: make -j"$(nproc)" nsjail
+      - name: Existing cmdline test suite
+        run: make test-cmdline
+      - name: Validate exec_bin CLI override
+        run: |
+          set +e
+          sudo sh tests/exec_bin_cli_override_test.sh ./nsjail
+          rc=$?
+          set -e
+          echo "test_script_rc=$rc"
+          if grep -q 'cli_exec_file' cmdline.cc; then
+            test "$rc" -eq 0
+          else
+            test "$rc" -ne 0
+          fi
