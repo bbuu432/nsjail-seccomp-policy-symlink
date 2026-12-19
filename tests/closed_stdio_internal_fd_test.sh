@@ -15,16 +15,48 @@ fi
 
 fail=0
 
+T=$(mktemp -d "${TMPDIR:-/tmp}/nsjail-closed-stdio.XXXXXXXX")
+cleanup() {
+    rm -rf "$T"
+}
+trap cleanup EXIT HUP INT TERM
+chmod 0755 "$T"
+cat > "$T/fd2_probe.c" <<'EOF'
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <unistd.h>
+
+int main(void) {
+    errno = 0;
+    if (fcntl(STDERR_FILENO, F_GETFD) == -1) {
+        printf("fd2=%s\n", errno == EBADF ? "EBADF" : "ERRNO");
+        return 1;
+    }
+    char buf[4096];
+    ssize_t n = readlink("/proc/self/fd/2", buf, sizeof(buf) - 1);
+    if (n < 0) {
+        printf("fd2=UNREADABLE\n");
+        return 2;
+    }
+    buf[n] = '\0';
+    printf("fd2=%s\n", buf);
+    return 3;
+}
+EOF
+cc -O2 -Wall -o "$T/fd2_probe" "$T/fd2_probe.c"
+chmod 0755 "$T/fd2_probe"
+
 # With stderr closed, --execute_fd must not open the executable into fd 2.
 # If it does, containMakeFdsCOE clears FD_CLOEXEC on fd 2 and the sandboxee
-# inherits an O_PATH descriptor for the host executable.  Run readlink as the
-# sandboxee directly so no shell can reopen a closed stderr before probing.
+# inherits an O_PATH descriptor for the host executable.  Probe with a tiny
+# helper that does not reopen stderr, unlike a shell.
 set +e
 out=$("$nsjail_bin" -q -Mo --chroot / --user 99999 --group 99999 --execute_fd -- \
-    /bin/readlink /proc/self/fd/2 2>&-)
+    "$T/fd2_probe" 2>&-)
 rc=$?
 set -e
-if [ "$rc" -ne 1 ] || [ -n "$out" ]; then
+if [ "$rc" -ne 1 ] || [ "$out" != "fd2=EBADF" ]; then
     echo "FAIL: sandboxee inherited host exec_fd as stdio fd 2 (rc=$rc out='$out')" >&2
     fail=1
 fi
