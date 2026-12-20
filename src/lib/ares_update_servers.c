@@ -460,8 +460,20 @@ static ares_status_t ares_sconfig_linklocal(const ares_channel_t *channel,
                                             ares_sconfig_t       *s,
                                             const char           *ll_iface)
 {
-  unsigned int ll_scope = 0;
+  struct ares_socket_functions_ex sock_funcs;
+  unsigned int                    ll_scope;
+  void                           *cb_data;
 
+  ll_scope = 0;
+  cb_data  = NULL;
+
+  /* Socket function setters update these under the channel lock.  Snapshot
+   * the callbacks and user data before invoking them so parsing a link-local
+   * server does not need to hold the channel lock for the whole CSV parse. */
+  ares_channel_lock(channel);
+  memcpy(&sock_funcs, &channel->sock_funcs, sizeof(sock_funcs));
+  cb_data = channel->sock_func_cb_data;
+  ares_channel_unlock(channel);
 
   if (ares_str_isnum(ll_iface)) {
     char ifname[IF_NAMESIZE] = "";
@@ -472,10 +484,9 @@ static ares_status_t ares_sconfig_linklocal(const ares_channel_t *channel,
     if (!ares_str_parse_uint(ll_iface, UINT_MAX, &ll_scope)) {
       return ARES_ENOTFOUND;
     }
-    if (channel->sock_funcs.aif_indextoname == NULL ||
-        channel->sock_funcs.aif_indextoname(ll_scope, ifname, sizeof(ifname),
-                                            channel->sock_func_cb_data) ==
-          NULL) {
+    if (sock_funcs.aif_indextoname == NULL ||
+        sock_funcs.aif_indextoname(ll_scope, ifname, sizeof(ifname),
+                                   cb_data) == NULL) {
       DEBUGF(fprintf(stderr, "Interface %s for ipv6 Link Local not found\n",
                      ll_iface));
       return ARES_ENOTFOUND;
@@ -485,9 +496,8 @@ static ares_status_t ares_sconfig_linklocal(const ares_channel_t *channel,
     return ARES_SUCCESS;
   }
 
-  if (channel->sock_funcs.aif_nametoindex != NULL) {
-    ll_scope =
-      channel->sock_funcs.aif_nametoindex(ll_iface, channel->sock_func_cb_data);
+  if (sock_funcs.aif_nametoindex != NULL) {
+    ll_scope = sock_funcs.aif_nametoindex(ll_iface, cb_data);
   }
   if (ll_scope == 0) {
     DEBUGF(fprintf(stderr, "Interface %s for ipv6 Link Local not found\n",
@@ -1379,25 +1389,24 @@ static ares_status_t set_servers_csv(ares_channel_t *channel, const char *_csv)
     return ARES_ENODATA;
   }
 
-  /* Parsing a link-local server consults channel->sock_funcs to resolve its
-   * interface, so keep the whole operation under the channel lock like every
-   * other public function referencing a channel. */
-  ares_channel_lock(channel);
-
   if (ares_strlen(_csv) == 0) {
     /* blank all servers */
+    ares_channel_lock(channel);
     status = ares_servers_update(channel, NULL, ARES_TRUE);
     ares_channel_unlock(channel);
     return status;
   }
 
+  /* Link-local parsing snapshots channel->sock_funcs under the channel lock
+   * inside ares_sconfig_linklocal(); keep the full CSV parse off the channel
+   * lock so concurrent readers are not starved by large server lists. */
   status = ares_sconfig_append_fromstr(channel, &slist, _csv, ARES_FALSE);
   if (status != ARES_SUCCESS) {
-    ares_channel_unlock(channel);
     ares_llist_destroy(slist);
     return status;
   }
 
+  ares_channel_lock(channel);
   status = ares_servers_update(channel, slist, ARES_TRUE);
   ares_channel_unlock(channel);
 
