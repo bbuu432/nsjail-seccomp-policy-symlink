@@ -1229,9 +1229,10 @@ TEST_F(LibraryTest, SetServersCsvLinkLocalConcurrentSocketFunctions)
   ASSERT_EQ(ARES_SUCCESS,
             ares_set_socket_functions_ex(channel, &funcs, nullptr));
 
-  std::thread parser([channel]() {
-    for (int i = 0; i < 500; i++) {
-      ares_set_servers_csv(channel, "dns://[fe80::1%7]:53");
+  std::vector<int> statuses(500);
+  std::thread parser([channel, &statuses]() {
+    for (size_t i = 0; i < statuses.size(); i++) {
+      statuses[i] = ares_set_servers_csv(channel, "dns://[fe80::1%eth0]:53");
     }
   });
   std::thread setter([channel, &funcs]() {
@@ -1242,6 +1243,9 @@ TEST_F(LibraryTest, SetServersCsvLinkLocalConcurrentSocketFunctions)
 
   parser.join();
   setter.join();
+  for (size_t i = 0; i < statuses.size(); i++) {
+    EXPECT_EQ(ARES_SUCCESS, statuses[i]);
+  }
   ares_destroy(channel);
 }
 #endif /* CARES_THREADS */
