@@ -1,6 +1,9 @@
 name: validate-cares-socket-lock
 
 on:
+  push:
+    branches:
+      - cares-socket-lock-validate
   workflow_dispatch:
 
 jobs:
