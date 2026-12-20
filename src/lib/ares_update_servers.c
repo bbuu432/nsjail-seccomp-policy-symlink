@@ -485,8 +485,8 @@ static ares_status_t ares_sconfig_linklocal(const ares_channel_t *channel,
       return ARES_ENOTFOUND;
     }
     if (sock_funcs.aif_indextoname == NULL ||
-        sock_funcs.aif_indextoname(ll_scope, ifname, sizeof(ifname),
-                                   cb_data) == NULL) {
+        sock_funcs.aif_indextoname(ll_scope, ifname, sizeof(ifname), cb_data) ==
+          NULL) {
       DEBUGF(fprintf(stderr, "Interface %s for ipv6 Link Local not found\n",
                      ll_iface));
       return ARES_ENOTFOUND;
