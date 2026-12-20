@@ -147,9 +147,17 @@ static ares_status_t ares_save_options_nolock(const ares_channel_t *channel,
   }
 
   if (channel->optmask & ARES_OPT_SERVERS) {
-    options->servers = ares_save_opt_servers(channel, &options->nservers);
-    if (options->servers == NULL) {
-      return ARES_ENOMEM;
+    /* An explicitly configured empty server list is valid, e.g. after
+     * ares_set_servers_csv(channel, "").  ares_save_opt_servers() cannot
+     * allocate a zero-length array, so distinguish it from ARES_ENOMEM. */
+    if (ares_slist_len(channel->servers) == 0) {
+      options->servers  = NULL;
+      options->nservers = 0;
+    } else {
+      options->servers = ares_save_opt_servers(channel, &options->nservers);
+      if (options->servers == NULL) {
+        return ARES_ENOMEM;
+      }
     }
   }
 

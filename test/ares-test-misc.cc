@@ -184,6 +184,31 @@ TEST_F(DefaultChannelTest, SetServersCSV) {
   EXPECT_EQ(ARES_EBADSTR, ares_set_servers_csv(channel_, "2.3.4.5,1.2.3.4:Z,3.4.5.6"));
 }
 
+TEST_F(DefaultChannelTest, EmptyServerListSaveAndDup)
+{
+  struct ares_options opts;
+  int                 optmask = 0;
+  ares_channel_t     *dup     = NULL;
+  char               *csv     = NULL;
+
+  ASSERT_EQ(ARES_SUCCESS, ares_set_servers_csv(channel_, ""));
+
+  memset(&opts, 0, sizeof(opts));
+  EXPECT_EQ(ARES_SUCCESS, ares_save_options(channel_, &opts, &optmask));
+  EXPECT_NE(0, optmask & ARES_OPT_SERVERS);
+  EXPECT_EQ(0, opts.nservers);
+  EXPECT_EQ(nullptr, opts.servers);
+  ares_destroy_options(&opts);
+
+  EXPECT_EQ(ARES_SUCCESS, ares_dup(&dup, channel_));
+  ASSERT_NE(nullptr, dup);
+  csv = ares_get_servers_csv(dup);
+  ASSERT_NE(nullptr, csv);
+  EXPECT_STREQ("", csv);
+  ares_free_string(csv);
+  ares_destroy(dup);
+}
+
 TEST_F(DefaultChannelTest, TimeoutValue) {
   struct timeval tinfo;
   tinfo.tv_sec = 0;
