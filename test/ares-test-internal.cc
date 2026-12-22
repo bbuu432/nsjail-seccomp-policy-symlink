@@ -500,6 +500,7 @@ TEST_F(LibraryTest, ParseSortlistMasks)
   static const char *bad[] = {
     "1.2.3.4/33", "1.2.3.4 xyzzy",  "1.2.3.4/255.255.x",
     "1.2.3.4/",   "1234::5678/129", "1.2.3.4/26 1.2.3.4/26*",
+    "1.2.3.0/255.0.255.0",
   };
   for (i = 0; i < sizeof(bad) / sizeof(*bad); i++) {
     SCOPED_TRACE(bad[i]);
