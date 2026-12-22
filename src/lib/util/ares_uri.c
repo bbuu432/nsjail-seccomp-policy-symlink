@@ -218,6 +218,13 @@ static ares_bool_t ares_uri_chis_query_enc(char x)
   return ares_uri_chis_query(x) || x == '%';
 }
 
+/* '+' is decoded as a space in query strings, so a literal plus must be
+ * percent-encoded when writing or it would not round-trip. */
+static ares_bool_t ares_uri_chis_query_write(char x)
+{
+  return ares_uri_chis_query(x) && x != '+';
+}
+
 static ares_bool_t ares_uri_chis_fragment(char x)
 {
   switch (x) {
@@ -997,7 +1004,7 @@ static ares_status_t ares_uri_write_query(const ares_uri_t *uri,
       }
     }
 
-    status = ares_uri_encode_buf(buf, key, ares_uri_chis_query);
+    status = ares_uri_encode_buf(buf, key, ares_uri_chis_query_write);
     if (status != ARES_SUCCESS) {
       goto done;
     }
@@ -1009,7 +1016,7 @@ static ares_status_t ares_uri_write_query(const ares_uri_t *uri,
         goto done;
       }
 
-      status = ares_uri_encode_buf(buf, val, ares_uri_chis_query);
+      status = ares_uri_encode_buf(buf, val, ares_uri_chis_query_write);
       if (status != ARES_SUCCESS) {
         goto done;
       }

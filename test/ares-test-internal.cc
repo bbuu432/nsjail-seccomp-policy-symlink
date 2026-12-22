@@ -1112,6 +1112,32 @@ TEST_F(LibraryTest, URI) {
     ares_uri_destroy(uri);
   }
 
+  /* A literal '+' in a query key or value must be percent-encoded, since a
+   * raw '+' is decoded as a space on input. */
+  {
+    ares_uri_t *uri    = ares_uri_create();
+    ares_uri_t *parsed = NULL;
+    char       *out    = NULL;
+    ASSERT_NE(nullptr, uri);
+    EXPECT_EQ(ARES_SUCCESS, ares_uri_set_scheme(uri, "https"));
+    EXPECT_EQ(ARES_SUCCESS, ares_uri_set_host(uri, "www.example.com"));
+    EXPECT_EQ(ARES_SUCCESS, ares_uri_set_query_key(uri, "a+b", "c+d"));
+    EXPECT_EQ(ARES_SUCCESS, ares_uri_write(&out, uri));
+    EXPECT_STREQ("https://www.example.com?a%2Bb=c%2Bd", out);
+
+    EXPECT_EQ(ARES_SUCCESS,
+              ares_uri_parse(&parsed, "https://www.example.com?a%2Bb=c%2Bd"));
+    ASSERT_NE(nullptr, parsed);
+    EXPECT_STREQ("c+d", ares_uri_get_query_key(parsed, "a+b"));
+    ares_free(out);
+    out = NULL;
+    EXPECT_EQ(ARES_SUCCESS, ares_uri_write(&out, parsed));
+    EXPECT_STREQ("https://www.example.com?a%2Bb=c%2Bd", out);
+    ares_free(out);
+    ares_uri_destroy(parsed);
+    ares_uri_destroy(uri);
+  }
+
   /* Invalid tests  */
   EXPECT_NE(ARES_SUCCESS, ares_uri_set_scheme(NULL, NULL));
   EXPECT_EQ(nullptr, ares_uri_get_scheme(NULL));
