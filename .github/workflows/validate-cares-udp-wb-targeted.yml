@@ -1,0 +1,60 @@
+name: validate-cares-udp-wb-targeted
+
+on:
+  push:
+    branches:
+      - cares-v-udp-wb-targeted
+
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - ref: cares-v-udp-wb-base
+            filter: "LibraryTest.UdpWouldBlockKeepsWriteInterest"
+            expect_fail: "true"
+          - ref: cares-v-udp-wb-fix
+            filter: "LibraryTest.UdpWouldBlockKeepsWriteInterest"
+            expect_fail: "false"
+    steps:
+      - name: Checkout target ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          fetch-depth: 1
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ libgmock-dev pkg-config
+      - name: Configure and build
+        run: |
+          cmake -S . -B build -G Ninja -DCARES_WERROR=ON -DCMAKE_BUILD_TYPE=DEBUG -DCARES_STATIC=ON -DCARES_BUILD_TESTS=ON -DCARES_BUILD_CONTAINER_TESTS=OFF
+          cmake --build build -j 2
+      - name: Run regression test
+        env:
+          TEST_NAME: ${{ matrix.filter }}
+          EXPECT_FAIL: ${{ matrix.expect_fail }}
+        run: |
+          set +e
+          ./build/bin/arestest --gtest_filter="$TEST_NAME" > test.log 2>&1
+          rc=$?
+          set -e
+          cat test.log
+          echo "exit_code=$rc expect_fail=$EXPECT_FAIL"
+          if [ "$EXPECT_FAIL" = "true" ]; then
+            if [ "$rc" -eq 0 ]; then
+              echo "ERROR: regression test unexpectedly passed on base" >&2
+              exit 1
+            fi
+            echo "BASE FAILED AS EXPECTED"
+          else
+            if [ "$rc" -ne 0 ]; then
+              echo "ERROR: regression test failed on fix" >&2
+              exit 1
+            fi
+            echo "FIX PASSED"
+          fi
