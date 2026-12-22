@@ -3362,6 +3362,46 @@ TEST_F(FileChannelTest, GetAddrInfoHostsPositive) {
   EXPECT_EQ("{example.com addr=[1.2.3.4]}", ss.str());
 }
 
+TEST_F(FileChannelTest, GetAddrInfoHostsInlineComment)
+{
+  TempFile                   hostsfile("1.2.3.4 example.com#comment notahost\n"
+                                       "5.6.7.8 other.example# trailing\n");
+  EnvValue                   with_env("CARES_HOSTS", hostsfile.filename());
+  struct ares_addrinfo_hints hints  = { 0, 0, 0, 0 };
+  AddrInfoResult             result = {};
+  AddrInfoResult             other  = {};
+  hints.ai_family                   = AF_INET;
+  hints.ai_flags = ARES_AI_CANONNAME | ARES_AI_ENVHOSTS | ARES_AI_NOSORT;
+
+  /* A '#' starts a comment even with no whitespace before it */
+  ares_getaddrinfo(channel_, "example.com", NULL, &hints, AddrInfoCallback,
+                   &result);
+  Process();
+  EXPECT_TRUE(result.done_);
+  EXPECT_EQ(ARES_SUCCESS, result.status_);
+  std::stringstream ss;
+  ss << result.ai_;
+  EXPECT_EQ("{example.com addr=[1.2.3.4]}", ss.str());
+
+  ares_getaddrinfo(channel_, "other.example", NULL, &hints, AddrInfoCallback,
+                   &other);
+  Process();
+  EXPECT_TRUE(other.done_);
+  EXPECT_EQ(ARES_SUCCESS, other.status_);
+  std::stringstream ss2;
+  ss2 << other.ai_;
+  EXPECT_EQ("{other.example addr=[5.6.7.8]}", ss2.str());
+
+  /* Comment text must not be parsed as hostnames */
+  for (const char *name : { "comment", "notahost", "trailing" }) {
+    AddrInfoResult ignored = {};
+    ares_getaddrinfo(channel_, name, NULL, &hints, AddrInfoCallback, &ignored);
+    Process();
+    EXPECT_TRUE(ignored.done_);
+    EXPECT_NE(ARES_SUCCESS, ignored.status_) << name;
+  }
+}
+
 TEST_F(FileChannelTest, GetAddrInfoHostsSpaces) {
   TempFile hostsfile("1.2.3.4 example.com  \n"
                      "  2.3.4.5\tgoogle.com   www.google.com\twww2.google.com\n"
