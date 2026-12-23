@@ -15,7 +15,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          cache: maven
       - name: Checkout Wicket base commit
         run: |
           git clone --depth 1 https://github.com/apache/wicket.git /tmp/wicket
