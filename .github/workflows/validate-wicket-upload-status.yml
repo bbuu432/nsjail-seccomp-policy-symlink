@@ -1,0 +1,36 @@
+name: validate-wicket-upload-status
+
+on:
+  workflow_dispatch:
+
+jobs:
+  targeted:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout validation branch
+        uses: actions/checkout@v4
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Checkout Wicket base commit
+        run: |
+          git clone --depth 1 https://github.com/apache/wicket.git /tmp/wicket
+          cd /tmp/wicket
+          git fetch --depth 1 origin 15f5c0b3037cd766dafae275599ee245955fcc80
+          git checkout 15f5c0b3037cd766dafae275599ee245955fcc80
+      - name: Apply candidate files
+        run: |
+          cp "$GITHUB_WORKSPACE/wicket-files/UploadStatusResourceTest.java" \
+            /tmp/wicket/wicket-extensions/src/test/java/org/apache/wicket/extensions/ajax/markup/html/form/upload/UploadStatusResourceTest.java
+          if [ -f "$GITHUB_WORKSPACE/wicket-files/UploadStatusResource.java" ]; then
+            cp "$GITHUB_WORKSPACE/wicket-files/UploadStatusResource.java" \
+              /tmp/wicket/wicket-extensions/src/main/java/org/apache/wicket/extensions/ajax/markup/html/form/upload/UploadStatusResource.java
+          fi
+      - name: Run UploadStatusResourceTest
+        run: |
+          cd /tmp/wicket
+          mvn -B -pl wicket-extensions -am test -Dtest=UploadStatusResourceTest -Dsurefire.failIfNoSpecifiedTests=false
