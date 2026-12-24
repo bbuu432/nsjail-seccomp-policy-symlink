@@ -19,9 +19,7 @@ package org.apache.wicket.contrib.markup.html.velocity;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.io.Serializable;
 import java.util.HashMap;
-import java.util.Map;
 
 import org.apache.wicket.MarkupContainer;
 import org.apache.wicket.markup.IMarkupResourceStreamProvider;
@@ -62,22 +60,9 @@ class VelocityPanelErrorEscapingTest
 		tester.startPage(ErrorPage.class);
 
 		String response = tester.getLastResponseAsString();
-		assertFalse(response.contains(MARKUP), "Velocity error was written as markup");
+		assertFalse(response.contains(MARKUP), "Velocity error was written as markup: " + response);
 		assertTrue(response.contains("&lt;img src=x onerror=alert(1)&gt;"),
-			"Velocity error was not escaped");
-	}
-
-	/**
-	 * A value whose property access fails with a message that carries markup.
-	 */
-	public static class FailingValue implements Serializable
-	{
-		private static final long serialVersionUID = 1L;
-
-		public String getMessage()
-		{
-			throw new IllegalArgumentException(MARKUP);
-		}
+			"Velocity error was not escaped: " + response);
 	}
 
 	/**
@@ -89,10 +74,9 @@ class VelocityPanelErrorEscapingTest
 
 		public ErrorPage()
 		{
-			Map<String, Object> values = new HashMap<>();
-			values.put("value", new FailingValue());
-			add(VelocityPanel.forTemplateResource("velocityPanel", new Model<>(values),
-				new StringResourceStream("$value.message")));
+			add(VelocityPanel.forTemplateResource("velocityPanel",
+				new Model<HashMap<String, Object>>(new HashMap<>()),
+				new StringResourceStream("#include(\"" + MARKUP + "\")")));
 		}
 
 		@Override
