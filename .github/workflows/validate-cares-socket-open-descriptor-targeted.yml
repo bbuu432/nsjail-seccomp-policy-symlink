@@ -1,0 +1,35 @@
+name: validate-cares-socket-open-descriptor-targeted
+
+on:
+  push:
+    branches:
+      - cares-v-socket-open-descriptor-base
+      - cares-v-socket-open-descriptor-fix
+  workflow_dispatch:
+
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MAKE: make
+    steps:
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ libgmock-dev pkg-config
+      - name: Checkout validation branch
+        uses: actions/checkout@v4
+      - name: Build c-ares
+        env:
+          BUILD_TYPE: CMAKE
+          CMAKE_FLAGS: "-DCARES_WERROR=ON -DCMAKE_BUILD_TYPE=DEBUG -DCARES_STATIC=ON -DCARES_STATIC_PIC=ON -G Ninja"
+          CMAKE_TEST_FLAGS: "-DCARES_BUILD_TESTS=ON"
+          TEST_DEBUGGER: none
+        run: ./ci/build.sh
+      - name: Run targeted regression test
+        env:
+          BUILD_TYPE: CMAKE
+          TEST_FILTER: "--gtest_filter=*SocketFunctionsRefusedUntilDeferredClose*"
+          TEST_DEBUGGER: none
+        run: ./ci/test.sh
