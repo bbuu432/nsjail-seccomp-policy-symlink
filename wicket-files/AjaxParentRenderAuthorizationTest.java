@@ -49,7 +49,7 @@ class AjaxParentRenderAuthorizationTest extends WicketTestCase
 		}
 	}
 
-	private static class TestPage extends WebPage implements IMarkupResourceStreamProvider
+	public static class TestPage extends WebPage implements IMarkupResourceStreamProvider
 	{
 		private static final long serialVersionUID = 1L;
 
