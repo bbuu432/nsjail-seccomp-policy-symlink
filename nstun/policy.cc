@@ -244,6 +244,11 @@ RuleParseStatus fill_rule_common(const RuleMsg& r, nstun_rule_t* nr) {
 		LOG_E("Invalid redirect_port: %u", r.redirect_port());
 		return RuleParseStatus::ABORT;
 	}
+	if (nr->proto == NSTUN_PROTO_ICMP &&
+	    (r.has_sport() || r.has_sport_end() || r.has_dport() || r.has_dport_end())) {
+		LOG_E("Port selectors are not supported for ICMP policy rules");
+		return RuleParseStatus::ABORT;
+	}
 
 	return RuleParseStatus::OK;
 }
