@@ -21,6 +21,7 @@
 #include "logs.h"
 #include "macros.h"
 #include "policy.h"
+#include "socks5_relay.h"
 #include "tun.h"
 #include "udp_peer.h"
 
@@ -282,9 +283,10 @@ static void handle_udp_socks5_associate(Context* ctx, UdpFlow* flow, uint32_t ev
 	recv(fd, &buf, expected_len, MSG_DONTWAIT);
 
 	nstun::Socks5Reply res;
-	if (!nstun::parse_socks5_connect_reply(
+	if (!nstun::parse_socks5_udp_associate_reply(
 		std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(&buf), expected_len),
-		&res)) {
+		&res, flow->redirect_ip4)) {
+		LOG_W("SOCKS5 UDP proxy returned a disallowed relay address");
 		udp_destroy_flow(ctx, flow);
 		return;
 	}
