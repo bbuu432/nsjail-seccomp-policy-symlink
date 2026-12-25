@@ -3010,6 +3010,75 @@ TEST_F(LibraryTest, QcacheKeyDistinguishesQuestions) {
   }
 }
 
+TEST_F(LibraryTest, QcacheDuplicateInsertAllocFailKeepsCacheConsistent)
+{
+  ares_rand_state *state = ares_init_rand_state();
+  ASSERT_NE(nullptr, state);
+
+  ares_dns_record_t *resp = nullptr;
+  ares_dns_rr_t     *rr   = nullptr;
+  struct in_addr     addr;
+  ASSERT_EQ(ARES_SUCCESS,
+            ares_dns_record_create(&resp, 0x1234, 0, ARES_OPCODE_QUERY,
+                                   ARES_RCODE_NOERROR));
+  ASSERT_EQ(ARES_SUCCESS,
+            ares_dns_record_query_add(resp, "cache.example", ARES_REC_TYPE_A,
+                                      ARES_CLASS_IN));
+  ASSERT_EQ(ARES_SUCCESS, ares_dns_record_rr_add(
+                            &rr, resp, ARES_SECTION_ANSWER, "cache.example",
+                            ARES_REC_TYPE_A, ARES_CLASS_IN, 300));
+  ASSERT_EQ(1, ares_inet_pton(AF_INET, "192.0.2.1", &addr));
+  ASSERT_EQ(ARES_SUCCESS, ares_dns_rr_set_addr(rr, ARES_RR_A_ADDR, &addr));
+
+  for (int fail = 1; fail <= 60; fail++) {
+    ares_qcache_t *qcache = nullptr;
+    ares_channel_t channel;
+    ares_query_t   query;
+    ares_timeval_t now;
+    ares_status_t  status;
+    ares_status_t  fstatus;
+    ares_dns_record_t *out = nullptr;
+    static char key[] = "qcache-duplicate-key";
+
+    memset(&channel, 0, sizeof(channel));
+    memset(&query, 0, sizeof(query));
+    memset(&now, 0, sizeof(now));
+    now.sec     = 100;
+    query.qcache_key = key;
+
+    ASSERT_EQ(ARES_SUCCESS, ares_qcache_create(state, 3600, &qcache));
+    channel.qcache = qcache;
+    ASSERT_EQ(ARES_SUCCESS, ares_qcache_insert(&channel, &now, &query, resp));
+
+    SetAllocFail(fail);
+    status = ares_qcache_insert(&channel, &now, &query, resp);
+    ClearFails();
+    EXPECT_TRUE(status == ARES_SUCCESS || status == ARES_ENOMEM)
+      << "failed allocation #" << fail << ": " << status;
+
+    /* A failed duplicate insert must leave the cache lookupable without
+     * touching freed memory, either with the old entry or with no entry. */
+    fstatus = ares_qcache_fetch(&channel, &now, key, &out);
+    if (status == ARES_SUCCESS) {
+      EXPECT_EQ(ARES_SUCCESS, fstatus) << "failed allocation #" << fail;
+    } else {
+      EXPECT_TRUE(fstatus == ARES_SUCCESS || fstatus == ARES_ENOTFOUND)
+        << "failed allocation #" << fail << ": " << fstatus;
+    }
+    if (fstatus == ARES_SUCCESS) {
+      ASSERT_NE(nullptr, out) << "failed allocation #" << fail;
+      EXPECT_EQ(1U, ares_dns_record_rr_cnt(out, ARES_SECTION_ANSWER))
+        << "failed allocation #" << fail;
+    }
+    ares_dns_record_destroy(out);
+
+    ares_qcache_destroy(qcache);
+  }
+
+  ares_dns_record_destroy(resp);
+  ares_destroy_rand_state(state);
+}
+
 #if !defined(_WIN32) && defined(HAVE_UNISTD_H)
 /* A child created by fork() holds a copy of the parent's random byte cache,
  * exactly like a process restored from a snapshot.  Without a reinit, both
