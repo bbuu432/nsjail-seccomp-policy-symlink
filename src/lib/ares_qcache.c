@@ -545,6 +545,11 @@ static ares_status_t ares_qcache_insert_int(ares_qcache_t        *qcache,
       ares_htable_strvp_get_direct(qcache->cache, entry->key);
 
     if (old_entry != NULL) {
+      /* Drop the table entry before freeing the old entry.  The hashtable
+       * owns only the pointer to the entry, so if the insertion below runs
+       * out of memory the table would otherwise still hand out the freed
+       * entry. */
+      ares_htable_strvp_remove(qcache->cache, entry->key);
       ares_slist_node_destroy(old_entry->node);
     }
   }
