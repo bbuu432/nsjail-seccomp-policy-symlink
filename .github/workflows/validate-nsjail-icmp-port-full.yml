@@ -1,0 +1,80 @@
+name: validate-nsjail-icmp-port-full
+
+on:
+  workflow_dispatch:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libprotobuf-dev protobuf-compiler libnl-route-3-dev autoconf bison flex libtool git clang-format codespell
+      - name: Build nsjail and unit tests
+        run: |
+          make -j"$(nproc)" nsjail
+          make -j"$(nproc)" \
+            tests/util_msg_test \
+            tests/nstun_buffer_budget_test \
+            tests/nstun_flow_limit_test \
+            tests/nstun_policy_test \
+            tests/nstun_ip_test \
+            tests/nstun_udp_peer_test \
+            tests/nstun_encap_test \
+            tests/nstun_tcp_capacity_test \
+            tests/nstun_tcp_test \
+            tests/nstun_network_loop_test \
+            tests/mount_source_anchor_test \
+            tests/mount_staging_unbindable_test \
+            tests/mnt_options_test \
+            tests/cmdline_mdwe_test \
+            tests/unotify_syscall_test \
+            tests/unotify_stats_test
+      - name: Existing cmdline test suite
+        run: make test-cmdline
+      - name: Run unit tests
+        run: |
+          for t in \
+            tests/util_msg_test \
+            tests/nstun_buffer_budget_test \
+            tests/nstun_flow_limit_test \
+            tests/nstun_policy_test \
+            tests/nstun_ip_test \
+            tests/nstun_udp_peer_test \
+            tests/nstun_encap_test \
+            tests/nstun_tcp_capacity_test \
+            tests/nstun_tcp_test \
+            tests/nstun_network_loop_test \
+            tests/mount_source_anchor_test \
+            tests/mount_staging_unbindable_test \
+            tests/mnt_options_test \
+            tests/unotify_stats_test; do
+            echo "== $t =="
+            ./$t
+          done
+          echo "== tests/cmdline_mdwe_test =="
+          ./tests/cmdline_mdwe_test ./nsjail
+          echo "== tests/unotify_syscall_test =="
+          sudo ./tests/unotify_syscall_test
+      - name: ASAN and UBSAN build and nstun tests
+        run: |
+          make clean
+          make -j"$(nproc)" CXX='g++ -fsanitize=address,undefined -fno-omit-frame-pointer -g' nsjail tests/nstun_policy_test tests/nstun_ip_test
+          ASAN_OPTIONS=detect_leaks=1 ./tests/nstun_policy_test
+          ASAN_OPTIONS=detect_leaks=1 ./tests/nstun_ip_test
+      - name: Codespell changed files
+        run: codespell nstun/policy.cc tests/nstun_policy_test.cc
+      - name: clang-format changed lines
+        run: |
+          if command -v git-clang-format >/dev/null 2>&1; then
+            git clang-format --diff d86985b -- nstun/policy.cc tests/nstun_policy_test.cc > /tmp/fmt.diff || true
+            cat /tmp/fmt.diff
+            test ! -s /tmp/fmt.diff
+          else
+            clang-format --dry-run --Werror nstun/policy.cc tests/nstun_policy_test.cc
+          fi
