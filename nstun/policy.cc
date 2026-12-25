@@ -244,6 +244,12 @@ RuleParseStatus fill_rule_common(const RuleMsg& r, nstun_rule_t* nr) {
 		LOG_E("Invalid redirect_port: %u", r.redirect_port());
 		return RuleParseStatus::ABORT;
 	}
+	if (nr->action != NSTUN_ACTION_REDIRECT && nr->action != NSTUN_ACTION_ENCAP_SOCKS5 &&
+	    nr->action != NSTUN_ACTION_ENCAP_CONNECT &&
+	    (r.has_redirect_ip() || r.has_redirect_port())) {
+		LOG_E("redirect_ip/redirect_port require REDIRECT or ENCAP action");
+		return RuleParseStatus::ABORT;
+	}
 
 	return RuleParseStatus::OK;
 }
