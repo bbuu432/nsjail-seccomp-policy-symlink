@@ -115,9 +115,11 @@ The query will not be completed because no DNS servers were configured on the
 channel.
 .TP 19
 .B ARES_ENOTFOUND
-The query name is a
+The query name is a reserved
 .I .onion
-domain name (RFC 7686) and the query was not sent.
+domain name (RFC 7686) or
+.IR localhost
+name (RFC 6761) and the query was not sent.
 .PP
 
 The callback argument
