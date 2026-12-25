@@ -150,6 +150,44 @@ static void test_port_validation() {
 	CHECK(parse_common(rule, &parsed) == nstun::RuleParseStatus::ABORT);
 }
 
+static void test_icmp_port_selectors() {
+	nsjail::NsJailConfig_UserNet_NstunRule rule;
+	nstun_rule_t parsed = {};
+
+	/* ICMP rules have no ports, so accepting port selectors would create a
+	 * rule that can never match. */
+	rule.set_proto(nsjail::NsJailConfig_UserNet_NstunRule_Protocol_ICMP);
+	rule.set_action(nsjail::NsJailConfig_UserNet_NstunRule_Action_DROP);
+	rule.set_dport(80);
+	CHECK(parse_common(rule, &parsed) == nstun::RuleParseStatus::ABORT);
+
+	rule.Clear();
+	rule.set_proto(nsjail::NsJailConfig_UserNet_NstunRule_Protocol_ICMP);
+	rule.set_sport(8);
+	CHECK(parse_common(rule, &parsed) == nstun::RuleParseStatus::ABORT);
+
+	rule.Clear();
+	rule.set_proto(nsjail::NsJailConfig_UserNet_NstunRule_Protocol_ICMP);
+	rule.set_sport(8);
+	rule.set_sport_end(10);
+	CHECK(parse_common(rule, &parsed) == nstun::RuleParseStatus::ABORT);
+
+	rule.Clear();
+	rule.set_proto(nsjail::NsJailConfig_UserNet_NstunRule_Protocol_ICMP);
+	rule.set_action(nsjail::NsJailConfig_UserNet_NstunRule_Action_DROP);
+	CHECK(parse_common(rule, &parsed) == nstun::RuleParseStatus::OK);
+
+	rule.Clear();
+	rule.set_proto(nsjail::NsJailConfig_UserNet_NstunRule_Protocol_TCP);
+	rule.set_dport(80);
+	CHECK(parse_common(rule, &parsed) == nstun::RuleParseStatus::OK);
+
+	rule.Clear();
+	rule.set_proto(nsjail::NsJailConfig_UserNet_NstunRule_Protocol_ANY);
+	rule.set_dport(80);
+	CHECK(parse_common(rule, &parsed) == nstun::RuleParseStatus::OK);
+}
+
 static void test_rule_matches4() {
 	nstun_rule_t redirect = {};
 	redirect.direction = NSTUN_DIR_HOST_TO_GUEST;
@@ -233,6 +271,7 @@ int main() {
 	test_ip6_cidr();
 	test_ipv6_redirect_presence();
 	test_port_validation();
+	test_icmp_port_selectors();
 	test_rule_matches4();
 	test_rule_matches6();
 	return 0;
