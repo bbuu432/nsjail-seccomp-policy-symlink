@@ -763,6 +763,13 @@ static void ares_getaddrinfo_int(ares_channel_t *channel, const char *name,
     return;
   }
 
+  /* A numeric host request must not fall back to a hosts file or DNS lookup. */
+  if (hints->ai_flags & ARES_AI_NUMERICHOST) {
+    ares_freeaddrinfo(ai);
+    callback(arg, ARES_ENOTFOUND, 0, NULL);
+    return;
+  }
+
   /* Allocate and fill in the host query structure. */
   hquery = ares_malloc_zero(sizeof(*hquery));
   if (!hquery) {

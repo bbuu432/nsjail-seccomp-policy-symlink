@@ -95,6 +95,13 @@ If this option is set
 .I service
 field will be treated as a numeric value.
 .TP 19
+.B ARES_AI_NUMERICHOST
+If this option is set,
+.I name
+must be a numeric address literal.  A non-numeric name completes with
+.B ARES_ENOTFOUND
+without consulting the hosts file or sending a DNS query.
+.TP 19
 .B ARES_AI_PASSIVE
 If this option is set and
 .I name
