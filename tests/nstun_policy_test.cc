@@ -150,6 +150,54 @@ static void test_port_validation() {
 	CHECK(parse_common(rule, &parsed) == nstun::RuleParseStatus::ABORT);
 }
 
+static void test_redirect_parameters_require_redirect_action() {
+	nsjail::NsJailConfig_UserNet_NstunRule rule;
+	nstun_rule_t parsed = {};
+
+	/* redirect_ip/redirect_port are action parameters and are silently ignored
+	 * by actions other than REDIRECT/ENCAP. */
+	rule.set_proto(nsjail::NsJailConfig_UserNet_NstunRule_Protocol_TCP);
+	rule.set_redirect_ip("127.0.0.1");
+	CHECK(parse_common(rule, &parsed) == nstun::RuleParseStatus::ABORT);
+
+	rule.Clear();
+	rule.set_proto(nsjail::NsJailConfig_UserNet_NstunRule_Protocol_TCP);
+	rule.set_action(nsjail::NsJailConfig_UserNet_NstunRule_Action_ALLOW);
+	rule.set_redirect_port(8080);
+	CHECK(parse_common(rule, &parsed) == nstun::RuleParseStatus::ABORT);
+
+	rule.Clear();
+	rule.set_proto(nsjail::NsJailConfig_UserNet_NstunRule_Protocol_TCP);
+	rule.set_action(nsjail::NsJailConfig_UserNet_NstunRule_Action_DROP);
+	rule.set_redirect_ip("127.0.0.1");
+	CHECK(parse_common(rule, &parsed) == nstun::RuleParseStatus::ABORT);
+
+	rule.Clear();
+	rule.set_proto(nsjail::NsJailConfig_UserNet_NstunRule_Protocol_TCP);
+	rule.set_action(nsjail::NsJailConfig_UserNet_NstunRule_Action_REJECT);
+	rule.set_redirect_port(8080);
+	CHECK(parse_common(rule, &parsed) == nstun::RuleParseStatus::ABORT);
+
+	rule.Clear();
+	rule.set_proto(nsjail::NsJailConfig_UserNet_NstunRule_Protocol_TCP);
+	rule.set_action(nsjail::NsJailConfig_UserNet_NstunRule_Action_REDIRECT);
+	rule.set_redirect_ip("127.0.0.1");
+	rule.set_redirect_port(8080);
+	CHECK(parse_common(rule, &parsed) == nstun::RuleParseStatus::OK);
+
+	rule.Clear();
+	rule.set_proto(nsjail::NsJailConfig_UserNet_NstunRule_Protocol_TCP);
+	rule.set_action(nsjail::NsJailConfig_UserNet_NstunRule_Action_ENCAP_SOCKS5);
+	rule.set_redirect_ip("127.0.0.1");
+	rule.set_redirect_port(1080);
+	CHECK(parse_common(rule, &parsed) == nstun::RuleParseStatus::OK);
+
+	rule.Clear();
+	rule.set_proto(nsjail::NsJailConfig_UserNet_NstunRule_Protocol_TCP);
+	rule.set_action(nsjail::NsJailConfig_UserNet_NstunRule_Action_DROP);
+	CHECK(parse_common(rule, &parsed) == nstun::RuleParseStatus::OK);
+}
+
 static void test_rule_matches4() {
 	nstun_rule_t redirect = {};
 	redirect.direction = NSTUN_DIR_HOST_TO_GUEST;
@@ -233,6 +281,7 @@ int main() {
 	test_ip6_cidr();
 	test_ipv6_redirect_presence();
 	test_port_validation();
+	test_redirect_parameters_require_redirect_action();
 	test_rule_matches4();
 	test_rule_matches6();
 	return 0;
