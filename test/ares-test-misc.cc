@@ -57,6 +57,21 @@ TEST_F(DefaultChannelTest, GetServersFailures) {
   EXPECT_EQ(nullptr, ares_get_servers_csv(nullptr));
 }
 
+TEST_F(DefaultChannelTest, GetServersClearsOutputOnFailure)
+{
+  struct ares_addr_node *servers =
+    reinterpret_cast<struct ares_addr_node *>(0x1);
+  EXPECT_EQ(ARES_ENODATA, ares_get_servers(nullptr, &servers));
+  EXPECT_EQ(nullptr, servers);
+  EXPECT_EQ(ARES_EFORMERR, ares_get_servers(nullptr, nullptr));
+
+  struct ares_addr_port_node *ports =
+    reinterpret_cast<struct ares_addr_port_node *>(0x1);
+  EXPECT_EQ(ARES_ENODATA, ares_get_servers_ports(nullptr, &ports));
+  EXPECT_EQ(nullptr, ports);
+  EXPECT_EQ(ARES_EFORMERR, ares_get_servers_ports(nullptr, nullptr));
+}
+
 TEST_F(DefaultChannelTest, SetServers) {
   /* NOTE: This test is because we have actual external users doing test case
    *       simulation and removing all servers to generate various error
