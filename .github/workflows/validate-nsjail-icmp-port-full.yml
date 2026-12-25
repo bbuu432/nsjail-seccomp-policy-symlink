@@ -73,9 +73,11 @@ jobs:
       - name: clang-format changed lines
         run: |
           if command -v git-clang-format >/dev/null 2>&1; then
-            git clang-format --diff d86985b -- nstun/policy.cc tests/nstun_policy_test.cc > /tmp/fmt.diff || true
-            cat /tmp/fmt.diff
-            test ! -s /tmp/fmt.diff
+            out=$(git clang-format --diff d86985b -- nstun/policy.cc tests/nstun_policy_test.cc || true)
+            echo "$out"
+            if echo "$out" | grep -q '^diff --git'; then
+              exit 1
+            fi
           else
             clang-format --dry-run --Werror nstun/policy.cc tests/nstun_policy_test.cc
           fi
