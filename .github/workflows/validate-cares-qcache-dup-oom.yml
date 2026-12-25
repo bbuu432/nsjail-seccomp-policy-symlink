@@ -1,0 +1,38 @@
+name: validate-cares-qcache-dup-oom
+
+on:
+  push:
+    branches:
+      - cares-v-qcache-dup-oom-base
+      - cares-v-qcache-dup-oom-fix
+  workflow_dispatch:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ libgmock-dev pkg-config clang
+      - name: Checkout validation branch
+        uses: actions/checkout@v4
+      - name: Build c-ares with ASAN
+        run: |
+          rm -rf cmakebld
+          mkdir cmakebld
+          cd cmakebld
+          cmake -DCARES_WERROR=ON -DCMAKE_BUILD_TYPE=DEBUG -DCARES_STATIC=ON \
+            -DCARES_STATIC_PIC=ON -G Ninja -DCARES_BUILD_TESTS=ON \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_C_FLAGS="-fsanitize=address -fno-omit-frame-pointer" \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address" ..
+          cmake --build .
+      - name: Run targeted regression test
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          cd cmakebld/bin
+          ./arestest --gtest_filter=LibraryTest.QcacheDuplicateInsertAllocFailKeepsCacheConsistent
