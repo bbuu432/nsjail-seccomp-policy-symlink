@@ -58,7 +58,7 @@ jobs:
             ./$t
           done
           echo "== tests/cmdline_mdwe_test =="
-          ./tests/cmdline_mdwe_test ./nsjail
+          sudo ./tests/cmdline_mdwe_test ./nsjail
           echo "== tests/unotify_syscall_test =="
           sudo ./tests/unotify_syscall_test
       - name: ASAN and UBSAN build and nstun tests
