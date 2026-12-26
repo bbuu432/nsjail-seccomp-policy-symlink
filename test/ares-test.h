@@ -556,7 +556,7 @@ std::ostream &operator<<(std::ostream &os, const HostEnt &result);
 
 // Structure that describes the result of an ares_host_callback invocation.
 struct HostResult {
-  HostResult() : done_(false), status_(0), timeouts_(0)
+  HostResult() : done_(false), status_(0), timeouts_(0), host_present_(false)
   {
   }
 
@@ -565,6 +565,8 @@ struct HostResult {
   // Explicitly provided result information.
   int     status_;
   int     timeouts_;
+  // Whether the callback received a non-NULL hostent.
+  bool    host_present_;
   // Contents of the hostent structure, if provided.
   HostEnt host_;
 };

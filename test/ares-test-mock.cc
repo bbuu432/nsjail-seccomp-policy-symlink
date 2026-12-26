@@ -3676,6 +3676,7 @@ TEST_P(MockChannelTest, GetHostByNameCNAMENoData) {
   Process();
   EXPECT_TRUE(result.done_);
   EXPECT_EQ(ARES_ENODATA, result.status_);
+  EXPECT_FALSE(result.host_present_);
 }
 
 TEST_P(MockChannelTest, GetHostByAddrDestroy) {

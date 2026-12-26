@@ -76,6 +76,8 @@ static void ares_gethostbyname_callback(void *arg, int status, int timeouts,
   if (status == ARES_SUCCESS && hostent &&
       (!hostent->h_addr_list || !hostent->h_addr_list[0])) {
     status = ARES_ENODATA;
+    ares_free_hostent(hostent);
+    hostent = NULL;
   }
 
   if (status == ARES_SUCCESS && ghbn_arg->channel->nsort && hostent) {
