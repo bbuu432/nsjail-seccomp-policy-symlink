@@ -1136,6 +1136,7 @@ void HostCallback(void *data, int status, int timeouts,
   result->done_ = true;
   result->status_ = status;
   result->timeouts_ = timeouts;
+  result->host_present_ = (hostent != nullptr);
   if (hostent)
     result->host_ = HostEnt(hostent);
   if (verbose) std::cerr << "HostCallback(" << *result << ")" << std::endl;

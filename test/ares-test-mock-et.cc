@@ -1389,6 +1389,7 @@ TEST_P(MockEventThreadTest, GetHostByNameCNAMENoData) {
   Process();
   EXPECT_TRUE(result.done_);
   EXPECT_EQ(ARES_ENODATA, result.status_);
+  EXPECT_FALSE(result.host_present_);
 }
 
 #ifndef WIN32
