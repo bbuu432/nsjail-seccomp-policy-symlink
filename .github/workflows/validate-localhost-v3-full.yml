@@ -119,7 +119,7 @@ jobs:
           sudo ./ci/test.sh
       - name: Format and Codespell
         env:
-          BASE_SHA: 46977edb23f630a8a8d11239dec784df5797fd18
+          BASE_SHA: c1043cab9abec4f8781422ea6860336574476643
         run: |
           python3 -m pip install --user clang-format==23.1.8 codespell
           export PATH="$HOME/.local/bin:$PATH"
