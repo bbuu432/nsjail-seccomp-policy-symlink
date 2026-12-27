@@ -188,8 +188,8 @@ static void fuzz_uri(const unsigned char *data, size_t len)
       p++;
     }
     if (nf > 0) {
-      int i;
-      for (i = 0; i < 7; i++) {
+      size_t i;
+      for (i = 0; i < nf; i++) {
         (void)ares_uri_set_scheme(seturi, fields[i]);
         (void)ares_uri_set_host(seturi, fields[i]);
         (void)ares_uri_set_username(seturi, fields[i]);
