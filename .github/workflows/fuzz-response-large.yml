@@ -1,0 +1,57 @@
+name: fuzz-response-large
+
+on:
+  push:
+    branches:
+      - burner-cares-fuzz-response-large
+  workflow_dispatch:
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Build sanitized c-ares static library
+        run: |
+          cmake -B build -G Ninja \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCARES_STATIC=ON -DCARES_SHARED=OFF -DCARES_BUILD_TESTS=OFF \
+            -DCMAKE_C_FLAGS="-g -O1 -fsanitize=address,undefined,fuzzer-no-link -fno-omit-frame-pointer"
+          cmake --build build --target c-ares
+          find build -name 'libcares*.a' -print
+      - name: Fuzz large response harness
+        env:
+          ASAN_OPTIONS: "detect_leaks=0:abort_on_error=1:symbolize=1"
+          UBSAN_OPTIONS: "halt_on_error=1:print_stacktrace=1"
+        run: |
+          set -euo pipefail
+          LIB=$(find build -name 'libcares*.a' | head -1)
+          test -n "$LIB"
+          COMMON="-g -O1 -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -I. -Iinclude -Isrc/lib -Isrc/lib/include -Ibuild"
+          clang $COMMON test/ares-test-fuzz-response.c "$LIB" -lpthread -o fuzz_response_large
+          mkdir -p corpus artifacts
+          cp test/fuzzresponse/* corpus/
+          set +e
+          ./fuzz_response_large corpus -max_total_time=300 -timeout=20 \
+            -rss_limit_mb=2048 -max_len=65535 -use_value_profile=1 \
+            -print_final_stats=1 -artifact_prefix=artifacts/ 2>&1 | tee fuzz_response_large.log
+          RC=${PIPESTATUS[0]}
+          set -e
+          echo "response_large exit=$RC" >> artifacts/summary.txt
+          cat artifacts/summary.txt
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-response-large-artifacts
+          path: |
+            artifacts
+            fuzz_response_large.log
+          if-no-files-found: ignore

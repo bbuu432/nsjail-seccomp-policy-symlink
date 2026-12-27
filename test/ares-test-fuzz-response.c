@@ -70,8 +70,8 @@
 #  include <netdb.h>
 #endif
 
-#define MAX_PAYLOAD_LEN 8192
-#define MAX_ROUNDS      4
+#define MAX_PAYLOAD_LEN 64000
+#define MAX_ROUNDS      8
 
 /* Upper bound for fake descriptor numbers handed out by asocket(). */
 #define FAKE_FD_MAX 16
