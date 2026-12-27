@@ -1,0 +1,71 @@
+name: fuzz-msan
+
+on:
+  push:
+    branches:
+      - burner-cares-fuzz-msan
+  workflow_dispatch:
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Build MSan c-ares static library
+        run: |
+          cmake -B build -G Ninja \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCARES_STATIC=ON -DCARES_SHARED=OFF -DCARES_BUILD_TESTS=OFF \
+            -DCMAKE_C_FLAGS="-g -O1 -fsanitize=memory -fsanitize-memory-track-origins -fsanitize=fuzzer-no-link -fno-omit-frame-pointer"
+          cmake --build build --target c-ares
+          find build -name 'libcares*.a' -print
+      - name: Fuzz existing harnesses with MSan
+        env:
+          MSAN_OPTIONS: "halt_on_error=1:abort_on_error=1:symbolize=1:exit_code=86"
+        run: |
+          set -u
+          LIB=$(find build -name 'libcares*.a' | head -1)
+          test -n "$LIB"
+          COMMON="-g -O1 -fsanitize=fuzzer,memory -fsanitize-memory-track-origins -fno-omit-frame-pointer -I. -Iinclude -Isrc/lib -Isrc/lib/include -Ibuild"
+          mkdir -p artifacts
+          run_one() {
+            NAME="$1"; SRC="$2"; CORPUS="$3"; MAXLEN="$4"; SECS="$5"
+            echo "=== Building $NAME ==="
+            clang $COMMON "test/$SRC" "$LIB" -lpthread -o "fuzz_$NAME"
+            mkdir -p "corpus_$NAME" "artifacts/$NAME"
+            cp "test/$CORPUS"/* "corpus_$NAME"/ 2>/dev/null || true
+            echo "=== Fuzzing $NAME for ${SECS}s ==="
+            set +e
+            "./fuzz_$NAME" "corpus_$NAME" -max_total_time="$SECS" -timeout=10 \
+              -rss_limit_mb=2048 -max_len="$MAXLEN" -use_value_profile=1 \
+              -print_final_stats=1 -artifact_prefix="artifacts/$NAME/" 2>&1 | tee "fuzz_$NAME.log"
+            RC=${PIPESTATUS[0]}
+            set -e
+            echo "$NAME exit=$RC" >> artifacts/summary.txt
+            if [ "$RC" -ne 0 ]; then
+              echo "TARGET $NAME FAILED RC=$RC"
+            fi
+          }
+          set -e
+          run_one parse ares-test-fuzz.c fuzzinput 2000 120
+          run_one names ares-test-fuzz-name.c fuzznames 2000 120
+          run_one response ares-test-fuzz-response.c fuzzresponse 8192 150
+          run_one build ares-test-fuzz-dnsbuild.c fuzzbuild 2000 100
+          echo "=== summary ==="
+          cat artifacts/summary.txt || true
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-msan-artifacts
+          path: |
+            artifacts
+            fuzz_*.log
+          if-no-files-found: ignore
