@@ -1,19 +1,21 @@
-/* Additional fuzzing of legacy parsers, text APIs and name policy helpers. */
+/* Additional fuzzing of legacy parsers, text APIs, URI and name policy helpers.
+ * Set FUZZ_OP to force a single operation on raw input bytes; otherwise the
+ * low nibble of the first input byte selects the operation. */
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "ares_private.h"
-#include "util/ares_uri.h"
+#include "ares_inet_net_pton.h"
 
 int LLVMFuzzerTestOneInput(const unsigned char *data, unsigned long size);
 
-static char *dupstr(const unsigned char *data, size_t len)
+static char *dupstr0(const unsigned char *data, size_t len)
 {
-  char *out = NULL;
-  if (len == 0 || len > 65535) {
-    len = 0;
+  char *out;
+  if (len > 65535) {
+    len = 65535;
   }
   out = (char *)ares_malloc(len + 1);
   if (out == NULL) {
@@ -33,7 +35,6 @@ static void fuzz_legacy(const unsigned char *data, size_t len)
   struct ares_addr6ttl     info6[8];
   int                      count;
   unsigned char            addrv4[4] = { 1, 2, 3, 4 };
-  unsigned char            addrv6[16] = { 0 };
   struct ares_srv_reply   *srv = NULL;
   struct ares_mx_reply    *mx = NULL;
   struct ares_txt_reply   *txt = NULL;
@@ -46,7 +47,6 @@ static void fuzz_legacy(const unsigned char *data, size_t len)
 
   count = 8;
   memset(info, 0, sizeof(info));
-  host = NULL;
   ares_parse_a_reply(data, alen, &host, info, &count);
   ares_free_hostent(host);
 
@@ -87,39 +87,30 @@ static void fuzz_legacy(const unsigned char *data, size_t len)
 
   ares_parse_uri_reply(data, alen, &uri);
   if (uri) ares_free_data(uri);
-
-  (void)addrv6;
 }
 
-static void fuzz_parse_write(const unsigned char *data, size_t len)
+static void fuzz_parse(const unsigned char *data, size_t len, unsigned int flags)
 {
   ares_dns_record_t *rec = NULL;
   ares_dns_record_t *dup = NULL;
   unsigned char     *out = NULL;
   size_t             out_len = 0;
-  unsigned int       flags;
   char              *name = NULL;
   long               enclen = 0;
   unsigned char     *str = NULL;
   long               slen = 0;
 
-  if (len == 0) {
-    return;
+  if (ares_dns_parse(data, len, flags, &rec) == ARES_SUCCESS) {
+    (void)ares_dns_record_duplicate_ex(&dup, rec);
+    ares_dns_record_destroy(dup);
+    if (ares_dns_write(rec, &out, &out_len) == ARES_SUCCESS) {
+      ares_free(out);
+    }
+    ares_dns_record_destroy(rec);
   }
-  flags = (unsigned int)data[0] & 0x3F;
-  if (len > 1) {
-    if (ares_dns_parse(data + 1, len - 1, flags, &rec) == ARES_SUCCESS) {
-      (void)ares_dns_record_duplicate_ex(&dup, rec);
-      ares_dns_record_destroy(dup);
-      if (ares_dns_write(rec, &out, &out_len) == ARES_SUCCESS) {
-        ares_free(out);
-      }
-      ares_dns_record_destroy(rec);
-    }
-    rec = NULL;
-    if (ares_dns_parse_question(data + 1, len - 1, &rec) == ARES_SUCCESS) {
-      ares_dns_record_destroy(rec);
-    }
+  rec = NULL;
+  if (ares_dns_parse_question(data, len, &rec) == ARES_SUCCESS) {
+    ares_dns_record_destroy(rec);
   }
   if (len > 2) {
     if (ares_expand_name(data + 2, data + 2, (int)(len - 2), &name, &enclen) ==
@@ -135,24 +126,91 @@ static void fuzz_parse_write(const unsigned char *data, size_t len)
 
 static void fuzz_uri(const unsigned char *data, size_t len)
 {
-  char      *s = dupstr(data, len);
+  char       *s = dupstr0(data, len);
   ares_uri_t *uri = NULL;
-  char      *out = NULL;
+  char       *out = NULL;
+  char       *u2 = NULL;
+  ares_uri_t *seturi = NULL;
 
   if (s == NULL) {
     return;
   }
   if (ares_uri_parse(&uri, s) == ARES_SUCCESS) {
-    (void)ares_uri_write(&out, uri);
-    ares_free_string(out);
+    size_t num = 0;
+    char **keys;
+    const char *scheme = ares_uri_get_scheme(uri);
+    const char *host = ares_uri_get_host(uri);
+    const char *path = ares_uri_get_path(uri);
+    const char *frag = ares_uri_get_fragment(uri);
+    const char *username = ares_uri_get_username(uri);
+    const char *password = ares_uri_get_password(uri);
+    (void)ares_uri_get_port(uri);
+    (void)ares_uri_get_query_key(uri, "tcpport");
+    keys = ares_uri_get_query_keys(uri, &num);
+    if (keys != NULL) {
+      ares_free_array(keys, num, ares_free);
+    }
+    if (ares_uri_write(&out, uri) == ARES_SUCCESS) {
+      ares_free_string(out);
+      out = NULL;
+    }
+    /* Exercise the setters with the parsed components */
+    seturi = ares_uri_create();
+    if (seturi != NULL) {
+      (void)ares_uri_set_scheme(seturi, scheme);
+      (void)ares_uri_set_host(seturi, host);
+      (void)ares_uri_set_path(seturi, path);
+      (void)ares_uri_set_fragment(seturi, frag);
+      (void)ares_uri_set_username(seturi, username);
+      (void)ares_uri_set_password(seturi, password);
+      (void)ares_uri_set_port(seturi, ares_uri_get_port(uri));
+      (void)ares_uri_set_query_key(seturi, "k", s);
+      (void)ares_uri_del_query_key(seturi, "k");
+      if (ares_uri_write(&out, seturi) == ARES_SUCCESS) {
+        ares_free_string(out);
+      }
+      ares_uri_destroy(seturi);
+    }
     ares_uri_destroy(uri);
   }
+  /* Also split on '|' to exercise setters with distinct component strings */
+  seturi = ares_uri_create();
+  if (seturi != NULL) {
+    char *fields[7];
+    size_t nf = 0;
+    char *p = s;
+    fields[nf++] = p;
+    while (*p && nf < 7) {
+      if (*p == '|') {
+        *p = 0;
+        fields[nf++] = p + 1;
+      }
+      p++;
+    }
+    if (nf > 0) {
+      int i;
+      for (i = 0; i < 7; i++) {
+        (void)ares_uri_set_scheme(seturi, fields[i]);
+        (void)ares_uri_set_host(seturi, fields[i]);
+        (void)ares_uri_set_username(seturi, fields[i]);
+        (void)ares_uri_set_password(seturi, fields[i]);
+        (void)ares_uri_set_path(seturi, fields[i]);
+        (void)ares_uri_set_fragment(seturi, fields[i]);
+      }
+      (void)ares_uri_set_query_key(seturi, "k", fields[nf - 1]);
+      if (ares_uri_write(&out, seturi) == ARES_SUCCESS) {
+        ares_free_string(out);
+      }
+    }
+    ares_uri_destroy(seturi);
+  }
+  (void)u2;
   ares_free(s);
 }
 
 static void fuzz_names(const unsigned char *data, size_t len)
 {
-  char        *s = dupstr(data, len);
+  char        *s = dupstr0(data, len);
   ares_bool_t  match = ARES_FALSE;
   ares_bool_t  is = ARES_FALSE;
   static const char *const tlds[] = { "onion", "localhost", "com", "" };
@@ -190,9 +248,12 @@ static void fuzz_names(const unsigned char *data, size_t len)
 
 static void fuzz_sortlist(const unsigned char *data, size_t len)
 {
-  char            *s = dupstr(data, len);
+  char            *s = dupstr0(data, len);
   struct apattern *sortlist = NULL;
   size_t           nsort = 0;
+  char             buf[32];
+  struct ares_addr addr;
+  size_t           addrlen = 0;
 
   if (s == NULL) {
     return;
@@ -200,40 +261,95 @@ static void fuzz_sortlist(const unsigned char *data, size_t len)
   if (ares_parse_sortlist(&sortlist, &nsort, s) == ARES_SUCCESS) {
     ares_free(sortlist);
   }
+  (void)ares_inet_net_pton(AF_INET, s, buf, sizeof(buf));
+  (void)ares_inet_net_pton(AF_INET6, s, buf, sizeof(buf));
+  (void)ares_dns_pton(s, &addr, &addrlen);
+  ares_free(s);
+}
+
+static void fuzz_servers(const unsigned char *data, size_t len)
+{
+  char                   *s = dupstr0(data, len);
+  ares_channel_t         *channel = NULL;
+  struct ares_addr_node  *s4 = NULL;
+  struct ares_addr_port_node *sp = NULL;
+  char                   *csv = NULL;
+
+  if (s == NULL) {
+    return;
+  }
+  if (ares_library_init(ARES_LIB_INIT_ALL) != ARES_SUCCESS) {
+    ares_free(s);
+    return;
+  }
+  if (ares_init(&channel) == ARES_SUCCESS) {
+    (void)ares_set_servers_csv(channel, s);
+    csv = ares_get_servers_csv(channel);
+    if (csv != NULL) {
+      ares_free(csv);
+    }
+    if (ares_get_servers(channel, &s4) == ARES_SUCCESS) {
+      ares_free_data(s4);
+    }
+    if (ares_get_servers_ports(channel, &sp) == ARES_SUCCESS) {
+      ares_free_data(sp);
+    }
+    (void)ares_set_servers_ports_csv(channel, s);
+    ares_destroy(channel);
+  }
+  ares_library_cleanup();
   ares_free(s);
 }
 
 int LLVMFuzzerTestOneInput(const unsigned char *data, unsigned long size)
 {
-  unsigned char op;
+  const char    *env = getenv("FUZZ_OP");
+  int            op  = -1;
+  const unsigned char *p = data;
+  size_t         n   = (size_t)size;
 
-  if (data == NULL || size == 0) {
+  if (env != NULL && env[0] >= '0' && env[0] <= '9') {
+    op = atoi(env);
+  }
+  if (op < 0) {
+    if (data == NULL || size == 0) {
+      return 0;
+    }
+    op = data[0] & 15;
+    p  = data + 1;
+    n  = (size_t)size - 1;
+  }
+  if (p == NULL && n != 0) {
     return 0;
   }
-  op = data[0] & 7;
-  data++;
-  size--;
 
   switch (op) {
     case 0:
-      fuzz_legacy(data, (size_t)size);
+      fuzz_legacy(p, n);
       break;
     case 1:
+      fuzz_parse(p, n, 0);
+      break;
     case 2:
-      fuzz_parse_write(data, (size_t)size);
+      if (n > 0) {
+        fuzz_parse(p + 1, n - 1, (unsigned int)(p[0] & 0x3F));
+      }
       break;
     case 3:
-      fuzz_uri(data, (size_t)size);
+      fuzz_uri(p, n);
       break;
     case 4:
     case 5:
-      fuzz_names(data, (size_t)size);
+      fuzz_names(p, n);
       break;
     case 6:
-      fuzz_sortlist(data, (size_t)size);
+      fuzz_sortlist(p, n);
+      break;
+    case 7:
+      fuzz_servers(p, n);
       break;
     default:
-      fuzz_parse_write(data, (size_t)size);
+      fuzz_parse(p, n, 0);
       break;
   }
   return 0;
