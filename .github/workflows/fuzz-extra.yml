@@ -9,7 +9,7 @@ on:
 jobs:
   fuzz:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - name: Install packages
         run: |
@@ -26,7 +26,7 @@ jobs:
             -DCMAKE_C_FLAGS="-g -O1 -fsanitize=address,undefined,fuzzer-no-link -fno-omit-frame-pointer"
           cmake --build build --target c-ares
           find build -name 'libcares*.a' -print
-      - name: Fuzz extra harness
+      - name: Fuzz extra harness by operation
         env:
           ASAN_OPTIONS: "detect_leaks=0:abort_on_error=1:symbolize=1"
           UBSAN_OPTIONS: "halt_on_error=1:print_stacktrace=1"
@@ -36,20 +36,52 @@ jobs:
           test -n "$LIB"
           COMMON="-g -O1 -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -DHAVE_CONFIG_H -I. -Iinclude -Isrc/lib -Isrc/lib/include -Ibuild"
           clang $COMMON test/ares-test-fuzz-extra.c "$LIB" -lpthread -o fuzz_extra
-          mkdir -p corpus_extra artifacts/extra
-          for d in fuzzinput fuzznames fuzzbuild fuzzresponse fuzzconfig; do
-            for f in test/$d/*; do
-              { printf '\x00'; head -c 60000 "$f"; } > "corpus_extra/$(basename $d)_$(basename $f)" || true
+          mkdir -p artifacts
+          cp test/fuzzinput/* corpus_legacy/ 2>/dev/null || { mkdir -p corpus_legacy; cp test/fuzzinput/* corpus_legacy/; }
+          mkdir -p corpus_parse corpus_parseflags corpus_uri corpus_names corpus_sortlist corpus_servers
+          cp test/fuzzinput/* corpus_parse/
+          for f in test/fuzzinput/*; do
+            b=$(basename "$f")
+            for fl in 0 1 2 4 8 16 32 63; do
+              printf "$(printf '\\x%02x' $fl)" > "corpus_parseflags/${fl}_${b}"
+              cat "$f" >> "corpus_parseflags/${fl}_${b}"
             done
           done
-          set +e
-          ./fuzz_extra corpus_extra -max_total_time=360 -timeout=15 \
-            -rss_limit_mb=2048 -max_len=65535 -use_value_profile=1 \
-            -print_final_stats=1 -artifact_prefix=artifacts/extra/ 2>&1 | tee fuzz_extra.log
-          RC=${PIPESTATUS[0]}
-          set -e
-          echo "extra exit=$RC"
-          exit 0
+          cp test/fuzznames/uri* corpus_uri/ 2>/dev/null || cp test/fuzznames/* corpus_uri/
+          cp test/fuzznames/* corpus_names/
+          printf '127.0.0.0/255.0.0.0\n' > corpus_sortlist/v4mask
+          printf '10.0.0.0/8\n' > corpus_sortlist/v4prefix
+          printf 'fe80::/64\n' > corpus_sortlist/v6
+          printf '::1\n' > corpus_sortlist/v6host
+          printf '192.168.1.0/255.255.255.0\n' > corpus_sortlist/v4full
+          printf '2001:db8::/ffff:ffff::\n' > corpus_sortlist/v6mask
+          printf 'garbage/999\n' > corpus_sortlist/bad
+          cp test/fuzznames/* corpus_servers/
+          printf '8.8.8.8,1.1.1.1\n' > corpus_servers/v4list
+          printf 'dns://[fe80::1%%lo]:53?tcpport=5353\n' > corpus_servers/uri-v6
+          printf '[2001:4860:4860::8888]:53,8.8.4.4%%eth0\n' > corpus_servers/mixed
+          run_op() {
+            OP="$1"; NAME="$2"; CORPUS="$3"; SECS="$4"
+            mkdir -p "artifacts/$NAME"
+            echo "=== Fuzzing op $OP ($NAME) for ${SECS}s ==="
+            set +e
+            FUZZ_OP="$OP" ./fuzz_extra "$CORPUS" -max_total_time="$SECS" -timeout=15 \
+              -rss_limit_mb=2048 -max_len=65535 -use_value_profile=1 \
+              -print_final_stats=1 -artifact_prefix="artifacts/$NAME/" 2>&1 | tee "fuzz_extra_$NAME.log"
+            RC=${PIPESTATUS[0]}
+            set -e
+            echo "$NAME op=$OP exit=$RC" >> artifacts/summary.txt
+            echo "=== $NAME exit $RC ==="
+          }
+          run_op 0 legacy corpus_legacy 100
+          run_op 1 parse corpus_parse 100
+          run_op 2 parseflags corpus_parseflags 100
+          run_op 3 uri corpus_uri 120
+          run_op 4 names corpus_names 80
+          run_op 6 sortlist corpus_sortlist 100
+          run_op 7 servers corpus_servers 100
+          echo "=== summary ==="
+          cat artifacts/summary.txt
       - name: Upload artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -57,5 +89,5 @@ jobs:
           name: fuzz-extra-artifacts
           path: |
             artifacts
-            fuzz_extra.log
+            fuzz_extra_*.log
           if-no-files-found: ignore
