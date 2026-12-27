@@ -34,7 +34,7 @@ jobs:
           set -euo pipefail
           LIB=$(find build -name 'libcares*.a' | head -1)
           test -n "$LIB"
-          COMMON="-g -O1 -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -I. -Iinclude -Isrc/lib -Isrc/lib/include -Ibuild"
+          COMMON="-g -O1 -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -DHAVE_CONFIG_H -I. -Iinclude -Isrc/lib -Isrc/lib/include -Ibuild"
           clang $COMMON test/ares-test-fuzz-extra.c "$LIB" -lpthread -o fuzz_extra
           mkdir -p corpus_extra artifacts/extra
           for d in fuzzinput fuzznames fuzzbuild fuzzresponse fuzzconfig; do

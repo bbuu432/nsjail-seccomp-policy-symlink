@@ -4,9 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "ares.h"
 #include "ares_private.h"
-#include "ares_buf.h"
 #include "util/ares_uri.h"
 
 int LLVMFuzzerTestOneInput(const unsigned char *data, unsigned long size);
