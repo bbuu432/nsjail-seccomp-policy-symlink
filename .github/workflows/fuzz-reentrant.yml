@@ -1,0 +1,57 @@
+name: fuzz-reentrant
+
+on:
+  push:
+    branches:
+      - burner-cares-fuzz-reentrant
+  workflow_dispatch:
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Build sanitized c-ares static library
+        run: |
+          cmake -B build -G Ninja \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCARES_STATIC=ON -DCARES_SHARED=OFF -DCARES_BUILD_TESTS=OFF \
+            -DCMAKE_C_FLAGS="-g -O1 -fsanitize=address,undefined,fuzzer-no-link -fno-omit-frame-pointer"
+          cmake --build build --target c-ares
+          find build -name 'libcares*.a' -print
+      - name: Fuzz reentrant callbacks
+        env:
+          ASAN_OPTIONS: "detect_leaks=0:abort_on_error=1:symbolize=1"
+          UBSAN_OPTIONS: "halt_on_error=1:print_stacktrace=1"
+        run: |
+          set -euo pipefail
+          LIB=$(find build -name 'libcares*.a' | head -1)
+          test -n "$LIB"
+          COMMON="-g -O1 -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -I. -Iinclude -Isrc/lib -Isrc/lib/include -Ibuild"
+          clang $COMMON test/ares-test-fuzz-reentrant.c "$LIB" -lpthread -o fuzz_reentrant
+          mkdir -p corpus artifacts
+          cp test/fuzzresponse/* corpus/
+          set +e
+          ./fuzz_reentrant corpus -max_total_time=300 -timeout=20 \
+            -rss_limit_mb=2048 -max_len=8192 -use_value_profile=1 \
+            -print_final_stats=1 -artifact_prefix=artifacts/ 2>&1 | tee fuzz_reentrant.log
+          RC=${PIPESTATUS[0]}
+          set -e
+          echo "reentrant exit=$RC" >> artifacts/summary.txt
+          cat artifacts/summary.txt
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-reentrant-artifacts
+          path: |
+            artifacts
+            fuzz_reentrant.log
+          if-no-files-found: ignore
