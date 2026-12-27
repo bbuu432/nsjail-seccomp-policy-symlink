@@ -24,7 +24,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DCARES_STATIC=ON -DCARES_SHARED=OFF -DCARES_BUILD_TESTS=OFF \
             -DCMAKE_C_FLAGS="-g -O1 -fsanitize=address,undefined,fuzzer-no-link -fno-omit-frame-pointer"
-          cmake --build build --target cares
+          cmake --build build --target c-ares
           find build -name 'libcares*.a' -print
       - name: Fuzz existing harnesses
         env:
