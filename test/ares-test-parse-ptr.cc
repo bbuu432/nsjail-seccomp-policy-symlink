@@ -70,6 +70,87 @@ TEST_F(LibraryTest, ParsePtrReplyCname) {
 }
 
 
+TEST_F(LibraryTest, ParsePtrReplyInvalidHostname) {
+  byte addrv4[4] = {0x10, 0x20, 0x30, 0x40};
+  DNSPacket pkt;
+  pkt.set_qid(0x1234).set_response().set_aa()
+    .add_question(new DNSQuestion("64.48.32.16.in-addr.arpa", T_PTR))
+    .add_answer(new DNSPtrRR("64.48.32.16.in-addr.arpa", 100, "bad host"));
+  std::vector<byte> data = pkt.data();
+
+  struct hostent *host = nullptr;
+  EXPECT_EQ(ARES_EBADRESP,
+            ares_parse_ptr_reply(data.data(), (int)data.size(), addrv4,
+                                 sizeof(addrv4), AF_INET, &host));
+  EXPECT_EQ(nullptr, host);
+}
+
+// A name with the form of an IPv4 address would pass for the address of the
+// peer, so such records are ignored.
+TEST_F(LibraryTest, ParsePtrReplyIPv4Name)
+{
+  byte        addrv4[4] = { 0x10, 0x20, 0x30, 0x40 };
+  const char *names[]   = { "10.1.1.1", "10.1", "167837953", "0x0a.1.1.1" };
+
+  for (const char *name : names) {
+    DNSPacket pkt;
+    pkt.set_qid(0x1234)
+      .set_response()
+      .set_aa()
+      .add_question(new DNSQuestion("64.48.32.16.in-addr.arpa", T_PTR))
+      .add_answer(new DNSPtrRR("64.48.32.16.in-addr.arpa", 100, name));
+    std::vector<byte> data = pkt.data();
+
+    struct hostent   *host = nullptr;
+    EXPECT_EQ(ARES_ENODATA,
+              ares_parse_ptr_reply(data.data(), (int)data.size(), addrv4,
+                                   sizeof(addrv4), AF_INET, &host))
+      << name;
+    EXPECT_EQ(nullptr, host) << name;
+    ares_free_hostent(host);
+  }
+
+  // The other records are still used, whatever the order
+  DNSPacket pkt;
+  pkt.set_qid(0x1234)
+    .set_response()
+    .set_aa()
+    .add_question(new DNSQuestion("64.48.32.16.in-addr.arpa", T_PTR))
+    .add_answer(new DNSPtrRR("64.48.32.16.in-addr.arpa", 100, "1.2.3.4.5"))
+    .add_answer(
+      new DNSPtrRR("64.48.32.16.in-addr.arpa", 100, "10.1.1.example.com"))
+    .add_answer(new DNSPtrRR("64.48.32.16.in-addr.arpa", 100, "10.1.1.1"));
+  std::vector<byte> data = pkt.data();
+
+  struct hostent   *host = nullptr;
+  EXPECT_EQ(ARES_SUCCESS,
+            ares_parse_ptr_reply(data.data(), (int)data.size(), addrv4,
+                                 sizeof(addrv4), AF_INET, &host));
+  ASSERT_NE(nullptr, host);
+  std::stringstream ss;
+  ss << HostEnt(host);
+  EXPECT_EQ("{'10.1.1.example.com' aliases=[1.2.3.4.5, 10.1.1.example.com] "
+            "addrs=[16.32.48.64]}",
+            ss.str());
+  ares_free_hostent(host);
+}
+
+TEST_F(LibraryTest, ParsePtrReplyInvalidCnameHostname) {
+  byte addrv4[4] = {0x10, 0x20, 0x30, 0x40};
+  DNSPacket pkt;
+  pkt.set_qid(0x1234).set_response().set_aa()
+    .add_question(new DNSQuestion("64.48.32.16.in-addr.arpa", T_PTR))
+    .add_answer(new DNSCnameRR("64.48.32.16.in-addr.arpa", 50, "bad host"))
+    .add_answer(new DNSPtrRR("bad host", 100, "other.com"));
+  std::vector<byte> data = pkt.data();
+
+  struct hostent *host = nullptr;
+  EXPECT_EQ(ARES_EBADRESP,
+            ares_parse_ptr_reply(data.data(), (int)data.size(), addrv4,
+                                 sizeof(addrv4), AF_INET, &host));
+  EXPECT_EQ(nullptr, host);
+}
+
 struct DNSMalformedCnameRR : public DNSCnameRR {
   DNSMalformedCnameRR(const std::string& name, int ttl, const std::string& other)
     : DNSCnameRR(name, ttl, other) {}
@@ -232,6 +313,13 @@ TEST_F(LibraryTest, ParsePtrReplyErrors) {
   // Negative Length
   EXPECT_EQ(ARES_EBADRESP, ares_parse_ptr_reply(data.data(), -1,
                                                 addrv4, sizeof(addrv4), AF_INET, &host));
+
+  // A malformed reply must clear a stale host pointer on failure.
+  host = reinterpret_cast<struct hostent *>(0x1);
+  EXPECT_EQ(ARES_EBADRESP,
+            ares_parse_ptr_reply(data.data(), 1, addrv4, sizeof(addrv4),
+                                 AF_INET, &host));
+  EXPECT_EQ(nullptr, host);
 }
 
 TEST_F(LibraryTest, ParsePtrReplyAllocFailSome) {

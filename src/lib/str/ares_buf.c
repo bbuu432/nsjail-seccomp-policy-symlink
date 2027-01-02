@@ -30,6 +30,12 @@
 #  include <stdint.h>
 #endif
 
+/* ares_buf is the bounds-checked buffer primitive that the rest of the library
+ * uses instead of raw buffers, so its implementation is where the raw buffer
+ * access lives.  Every access is checked against the lengths and offsets the
+ * ares_buf_t itself keeps. */
+ARES_UNSAFE_BUFFERS_BEGIN
+
 struct ares_buf {
   const unsigned char *data;          /*!< pointer to start of data buffer */
   size_t               data_len;      /*!< total size of data in buffer */
@@ -1039,7 +1045,7 @@ size_t ares_buf_consume_until_charset(ares_buf_t          *buf,
 
   /* Optimize for single character searches */
   if (len == 1) {
-    const unsigned char *p = memchr(ptr, charset[0], remaining_len);
+    const unsigned char *p = ares_memmem(ptr, remaining_len, charset, 1);
     if (p != NULL) {
       found = ARES_TRUE;
       pos   = (size_t)(p - ptr);
@@ -1439,7 +1445,9 @@ ares_bool_t ares_buf_begins_with_ci(const ares_buf_t    *buf,
   return ares_memeq_ci(ptr, data, data_len);
 }
 
-ares_bool_t ares_buf_peek_equal(const ares_buf_t *buf, const ares_buf_t *other)
+static ares_bool_t ares_buf_peek_equal_int(const ares_buf_t *buf,
+                                           const ares_buf_t *other,
+                                           ares_bool_t       ignore_case)
 {
   size_t               len       = 0;
   size_t               other_len = 0;
@@ -1459,11 +1467,21 @@ ares_bool_t ares_buf_peek_equal(const ares_buf_t *buf, const ares_buf_t *other)
     return ARES_TRUE;
   }
 
-  if (memcmp(ptr, other_ptr, len) != 0) {
-    return ARES_FALSE;
+  if (ignore_case) {
+    return ares_memeq_ci(ptr, other_ptr, len);
   }
+  return ares_memeq(ptr, other_ptr, len);
+}
 
-  return ARES_TRUE;
+ares_bool_t ares_buf_peek_equal(const ares_buf_t *buf, const ares_buf_t *other)
+{
+  return ares_buf_peek_equal_int(buf, other, ARES_FALSE);
+}
+
+ares_bool_t ares_buf_peek_equal_ci(const ares_buf_t *buf,
+                                   const ares_buf_t *other)
+{
+  return ares_buf_peek_equal_int(buf, other, ARES_TRUE);
 }
 
 size_t ares_buf_len(const ares_buf_t *buf)
@@ -1921,6 +1939,14 @@ ares_status_t ares_buf_load_file(const char *filename, ares_buf_t *buf)
     status = ARES_EFILE; /* LCOV_EXCL_LINE: DefensiveCoding */
     goto done;           /* LCOV_EXCL_LINE: DefensiveCoding */
   }
+
+  /* fopen() can succeed on a directory, and on Linux ext4 fseek(SEEK_END)/
+   * ftell() then report LONG_MAX.  Reject that as a file error rather than
+   * attempting to allocate LONG_MAX bytes and returning ARES_ENOMEM. */
+  if (ftell_len == LONG_MAX) {
+    status = ARES_EFILE;
+    goto done;
+  }
   len = (size_t)ftell_len;
 
   if (fseek(fp, 0, SEEK_SET) != 0) {
@@ -1956,3 +1982,5 @@ done:
   }
   return status;
 }
+
+ARES_UNSAFE_BUFFERS_END

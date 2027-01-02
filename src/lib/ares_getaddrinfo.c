@@ -284,7 +284,7 @@ static ares_bool_t fake_addrinfo(const char *name, unsigned short port,
     size_t      numdots = 0;
     ares_bool_t valid   = ARES_TRUE;
     const char *p;
-    for (p = name; *p; p++) {
+    for (p = name; *p; ARES_UNSAFE_BUFFERS(p++)) {
       if (!ares_isdigit(*p) && *p != '.') {
         valid = ARES_FALSE;
         break;
@@ -427,8 +427,7 @@ ares_status_t ares_is_localhost(const char *name, ares_bool_t *is_localhost)
    * is sent as "localhost" while "x\.localhost" is the single label
    * "x.localhost".  So a name with an escape is judged only by its decoded
    * form. */
-  if (ares_memmem((const unsigned char *)name, ares_strlen(name),
-                  (const unsigned char *)"\\", 1) != NULL) {
+  if (ares_strchr(name, '\\') != NULL) {
     return ares_dns_name_in_tld(name, "localhost", ARES_TRUE, is_localhost);
   }
 
@@ -482,6 +481,8 @@ done:
 
 static void next_lookup(struct host_query *hquery, ares_status_t status)
 {
+  ares_status_t fstatus;
+
   switch (*hquery->remaining_lookups) {
     case 'b':
       /* RFC6761 section 6.3 #3 says "Name resolution APIs SHOULD NOT send
@@ -492,17 +493,19 @@ static void next_lookup(struct host_query *hquery, ares_status_t status)
         break;
       }
 
-      hquery->remaining_lookups++;
+      ARES_UNSAFE_BUFFERS(hquery->remaining_lookups++);
       next_lookup(hquery, status);
       break;
 
     case 'f':
-      /* Host file lookup */
-      if (file_lookup(hquery) == ARES_SUCCESS) {
-        end_hquery(hquery, ARES_SUCCESS);
+      /* Host file lookup.  Out of memory is not "not found", so it ends the
+       * query instead of moving on to the next lookup source. */
+      fstatus = file_lookup(hquery);
+      if (fstatus == ARES_SUCCESS || fstatus == ARES_ENOMEM) {
+        end_hquery(hquery, fstatus);
         break;
       }
-      hquery->remaining_lookups++;
+      ARES_UNSAFE_BUFFERS(hquery->remaining_lookups++);
       next_lookup(hquery, status);
       break;
     default:
@@ -763,6 +766,15 @@ static void ares_getaddrinfo_int(ares_channel_t *channel, const char *name,
     return;
   }
 
+  /* RFC 3493 section 6.1: with AI_NUMERICHOST a non-NULL name must be a
+   * numeric host address string, otherwise EAI_NONAME (ARES_ENOTFOUND), and
+   * no name resolution (hosts file or DNS) may be invoked. */
+  if (hints->ai_flags & ARES_AI_NUMERICHOST) {
+    ares_freeaddrinfo(ai);
+    callback(arg, ARES_ENOTFOUND, 0, NULL);
+    return;
+  }
+
   /* Allocate and fill in the host query structure. */
   hquery = ares_malloc_zero(sizeof(*hquery));
   if (!hquery) {
@@ -810,7 +822,7 @@ static void ares_getaddrinfo_int(ares_channel_t *channel, const char *name,
   hquery->remaining_lookups = hquery->lookups;
 
   /* Start performing lookups according to channel->lookups. */
-  next_lookup(hquery, ARES_ECONNREFUSED /* initial error code */);
+  next_lookup(hquery, ARES_ENOTFOUND /* initial error code */);
 }
 
 void ares_getaddrinfo(ares_channel_t *channel, const char *name,
@@ -821,14 +833,9 @@ void ares_getaddrinfo(ares_channel_t *channel, const char *name,
   if (channel == NULL) {
     return;
   }
-  ares_channel_lock(channel);
-  /* Notifications raised along the way are delivered once this whole call
-   * has unwound, not from inside the internals it runs.  See
-   * ares_deferred_cb_enter(). */
-  ares_deferred_cb_enter(channel);
+  ares_channel_lock_notify(channel);
   ares_getaddrinfo_int(channel, name, service, hints, callback, arg);
-  ares_deferred_cb_leave(channel);
-  ares_channel_unlock(channel);
+  ares_channel_unlock_notify(channel);
 }
 
 static ares_bool_t next_dns_lookup(struct host_query *hquery)

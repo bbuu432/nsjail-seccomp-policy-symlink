@@ -73,7 +73,12 @@ jobs:
             echo "$NAME op=$OP exit=$RC" >> artifacts/summary.txt
             echo "=== $NAME exit $RC ==="
           }
-          run_op 3 uri corpus_uri 300
+          run_op 0 legacy corpus_legacy 45
+          run_op 1 parse corpus_parse 60
+          run_op 2 parseflags corpus_parseflags 45
+          run_op 3 uri corpus_uri 45
+          run_op 4 names corpus_names 45
+          run_op 7 servers corpus_servers 45
           echo "=== summary ==="
           cat artifacts/summary.txt
       - name: Upload artifacts

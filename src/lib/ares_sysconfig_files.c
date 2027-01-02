@@ -303,7 +303,8 @@ static ares_status_t config_search(ares_sysconfig_t *sysconfig, const char *str,
   }
 
   ares_array_destroy(sysconfig->domains);
-  sysconfig->domains = domains;
+  sysconfig->domains     = domains;
+  sysconfig->domains_set = ARES_TRUE;
 
   return ARES_SUCCESS;
 }
@@ -502,6 +503,10 @@ static ares_status_t process_option(ares_sysconfig_t *sysconfig,
     sysconfig->rotate = ARES_TRUE;
   } else if (ares_streq(key, "use-vc") || ares_streq(key, "usevc")) {
     sysconfig->usevc = ARES_TRUE;
+  } else if (ares_streq(key, "trust-ad")) {
+    sysconfig->trust_ad = ARES_TRUE;
+  } else if (ares_streq(key, "no-dns0x20")) {
+    sysconfig->no_dns0x20 = ARES_TRUE;
   }
 
 done:
@@ -612,6 +617,9 @@ ares_status_t ares_init_by_environment(ares_sysconfig_t *sysconfig)
  *        - attempts:n (retry:n) - number of times resolver will send query
  *        - rotate - round-robin selection of name servers
  *        - use-vc / usevc - force tcp
+ *        - trust-ad - the name servers are trusted to validate with DNSSEC,
+ *          see ARES_FLAG_CLEAR_UNTRUSTED_AD
+ *        - no-dns0x20 - ignore ARES_FLAG_DNS0x20
  *  /etc/nsswitch.conf
  *    - Modern Linux, FreeBSD, HP-UX, Solaris
  *    - Search order set via:

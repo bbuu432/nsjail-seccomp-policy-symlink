@@ -37,66 +37,30 @@ ENDIF ()
 # through raw pointers; all buffer access goes through ares_buf and the other
 # internal containers (see "Internal library" in AGENTS.md).  clang's
 # -Wunsafe-buffer-usage holds every library source to that, as an error with
-# CARES_WERROR, except the files below.  They still need raw buffer access.
-# A file should only be on this list until it is converted to ares_buf; then
-# remove it.  Do not add new files to it.
-SET (CARES_UNSAFE_BUFFERS_SOURCES
-	ares_addrinfo2hostent.c
-	ares_addrinfo_localhost.c
-	ares_android.c
-	ares_conn.c
-	ares_data.c
-	ares_getaddrinfo.c
-	ares_gethostbyname.c
-	ares_getnameinfo.c
-	ares_init.c
-	ares_library_init.c
-	ares_metrics.c
-	ares_options.c
-	ares_process.c
-	ares_search.c
-	ares_send.c
-	ares_set_socket_functions.c
-	ares_sortaddrinfo.c
-	ares_sysconfig.c
-	ares_sysconfig_mac.c
-	ares_sysconfig_pase.c
-	ares_sysconfig_win.c
-	ares_update_servers.c
-	dsa/ares_array.c
-	dsa/ares_htable.c
-	dsa/ares_htable_asvp.c
-	dsa/ares_htable_dict.c
-	dsa/ares_slist.c
-	event/ares_event_epoll.c
-	event/ares_event_kqueue.c
-	event/ares_event_poll.c
-	event/ares_event_select.c
-	event/ares_event_wake_pipe.c
-	event/ares_event_win32.c
-	inet_net_pton.c
-	inet_ntop.c
-	legacy/ares_fds.c
-	legacy/ares_getsock.c
-	record/ares_dns_mapping.c
-	record/ares_dns_name.c
-	record/ares_dns_record.c
-	str/ares_buf.c
-	str/ares_str.c
-	util/ares_iface_ips.c
-	util/ares_math.c
-	util/ares_rand.c
-)
+# CARES_WERROR.  Every exception is visible in the source instead:
+# ARES_UNSAFE_BUFFERS() marks a single access that is known to stay in bounds,
+# and ARES_UNSAFE_BUFFERS_BEGIN/END regions, each with a comment that says why,
+# are only for the raw buffer primitives themselves (ares_buf, ares_str, dsa/,
+# ares_rand, the legacy inet_* code) and the statement-like FD_ZERO()/FD_SET()
+# in legacy/ares_fds.c and event/ares_event_select.c.  No file is exempt.
 CHECK_C_COMPILER_FLAG (-Wunsafe-buffer-usage HAVE_WUNSAFE_BUFFER_USAGE)
 IF (HAVE_WUNSAFE_BUFFER_USAGE)
-	# CMake 3.5 has no way to remove a flag from a single source, so set it on
-	# each source that is not on the list instead of on the target.
-	FOREACH (SRC ${CSOURCES})
-		LIST (FIND CARES_UNSAFE_BUFFERS_SOURCES "${SRC}" SRC_INDEX)
-		IF (SRC_INDEX EQUAL -1)
-			SET_SOURCE_FILES_PROPERTIES ("${SRC}" PROPERTIES COMPILE_FLAGS -Wunsafe-buffer-usage)
-		ENDIF ()
-	ENDFOREACH ()
+	# clang 16 has the warning, but not yet the pragma of ARES_UNSAFE_BUFFERS().
+	INCLUDE (CMakePushCheckState)
+	CMAKE_PUSH_CHECK_STATE (RESET)
+	SET (CMAKE_REQUIRED_FLAGS "-Wunsafe-buffer-usage -Werror")
+	CHECK_C_SOURCE_COMPILES ("
+		int main(int argc, char **argv) {
+		#pragma clang unsafe_buffer_usage begin
+			return argc > 1 && argv[1] == 0;
+		#pragma clang unsafe_buffer_usage end
+		}"
+	                         CARES_HAVE_UNSAFE_BUFFER_PRAGMA)
+	CMAKE_POP_CHECK_STATE ()
+ENDIF ()
+IF (CARES_HAVE_UNSAFE_BUFFER_PRAGMA)
+	SET_SOURCE_FILES_PROPERTIES (${CSOURCES} PROPERTIES
+		COMPILE_FLAGS "-Wunsafe-buffer-usage -DCARES_HAVE_UNSAFE_BUFFER_PRAGMA")
 ENDIF ()
 
 # Write ares_config.h configuration file.  This is used only for the build.
@@ -126,7 +90,7 @@ IF (CARES_BRANCH_PROTECTION AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_C_C
 	ENDFOREACH ()
 ENDIF ()
 
-IF (CARES_STACK_PROTECTOR AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_C_COMPILER_ID MATCHES "^(GNU|Clang)$")
+IF (CARES_STACK_PROTECTOR AND (APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND CMAKE_C_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
 	INCLUDE (CMakePushCheckState)
 	CMAKE_PUSH_CHECK_STATE (RESET)
 	SET (CMAKE_REQUIRED_FLAGS "-fstack-protector-strong")
@@ -139,7 +103,7 @@ IF (CARES_STACK_PROTECTOR AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_C_COM
 	ENDIF ()
 ENDIF ()
 
-IF (CARES_AUTO_VAR_INIT AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_C_COMPILER_ID MATCHES "^(GNU|Clang)$")
+IF (CARES_AUTO_VAR_INIT AND (APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND CMAKE_C_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
 	INCLUDE (CMakePushCheckState)
 	CMAKE_PUSH_CHECK_STATE (RESET)
 	SET (CMAKE_REQUIRED_FLAGS "-ftrivial-auto-var-init=zero")
@@ -170,6 +134,24 @@ IF (CARES_RELRO AND CARES_SHARED AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAK
 		SET (CMAKE_SHARED_LINKER_FLAGS "-Wl,-z,relro,-z,now ${CMAKE_SHARED_LINKER_FLAGS}")
 	ENDIF ()
 ENDIF ()
+
+# Crypto backend libraries, for both the shared and the static library.
+# crypt32 enumerates the Windows certificate store for either backend.
+MACRO (CARES_LINK_CRYPTO target)
+	IF (CARES_USE_CRYPTO AND APPLE)
+		TARGET_LINK_LIBRARIES (${target} PRIVATE "-framework CoreFoundation" "-framework Security")
+	ENDIF ()
+	IF (CARES_USE_CRYPTO AND WIN32)
+		TARGET_LINK_LIBRARIES (${target} PRIVATE crypt32)
+	ENDIF ()
+	IF (CARES_CRYPTO_OPENSSL)
+		TARGET_INCLUDE_DIRECTORIES (${target} PRIVATE "${OPENSSL_INCLUDE_DIR}")
+		TARGET_LINK_LIBRARIES (${target} PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+	ENDIF ()
+	IF (CARES_CRYPTO_SCHANNEL)
+		TARGET_LINK_LIBRARIES (${target} PRIVATE secur32)
+	ENDIF ()
+ENDMACRO ()
 
 # Build the dynamic/shared library
 IF (CARES_SHARED)
@@ -235,6 +217,8 @@ IF (CARES_SHARED)
 		PUBLIC ${CARES_DEPENDENT_LIBS}
 		PRIVATE ${CMAKE_THREAD_LIBS_INIT}
 	)
+
+	CARES_LINK_CRYPTO (${PROJECT_NAME})
 
 	IF (CARES_INSTALL)
 		INSTALL (TARGETS ${PROJECT_NAME}
@@ -308,7 +292,13 @@ IF (CARES_STATIC)
 		TARGET_COMPILE_DEFINITIONS (${LIBNAME} PUBLIC CARES_STATICLIB)
 	ENDIF()
 
-	TARGET_LINK_LIBRARIES (${LIBNAME} PUBLIC ${CARES_DEPENDENT_LIBS})
+	TARGET_LINK_LIBRARIES (${LIBNAME}
+		PUBLIC ${CARES_DEPENDENT_LIBS}
+		PRIVATE ${CMAKE_THREAD_LIBS_INIT}
+	)
+
+	CARES_LINK_CRYPTO (${LIBNAME})
+
 	IF (CARES_INSTALL)
 		INSTALL (TARGETS ${LIBNAME} EXPORT ${PROJECT_NAME}-targets COMPONENT Devel
 			${TARGETS_INST_DEST}

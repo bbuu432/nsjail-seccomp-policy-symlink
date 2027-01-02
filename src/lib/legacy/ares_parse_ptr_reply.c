@@ -100,6 +100,8 @@ ares_status_t ares_parse_ptr_reply_dnsrec(const ares_dns_record_t *dnsrec,
 
   /* Cycle through answers */
   for (i = 0; i < ancount; i++) {
+    const char          *target;
+    ares_bool_t          is_ipv4_form;
     const ares_dns_rr_t *rr =
       ares_dns_record_rr_get_const(dnsrec, ARES_SECTION_ANSWER, i);
 
@@ -116,9 +118,12 @@ ares_status_t ares_parse_ptr_reply_dnsrec(const ares_dns_record_t *dnsrec,
     /* Any time we see a CNAME, replace our ptrname with its value */
     if (ares_dns_rr_get_type(rr) == ARES_REC_TYPE_CNAME) {
       ptrname = ares_dns_rr_get_str(rr, ARES_RR_CNAME_CNAME);
-      if (ptrname == NULL) {
-        status = ARES_EBADRESP; /* LCOV_EXCL_LINE: DefensiveCoding */
-        goto done;              /* LCOV_EXCL_LINE: DefensiveCoding */
+      /* The CNAME target is not returned to the application, but the
+       * CVE-2021-3672 fix rejected responses where it was not a valid
+       * hostname; keep doing so.  See ares_is_hostnamech(). */
+      if (ptrname == NULL || !ares_is_hostname(ptrname)) {
+        status = ARES_EBADRESP;
+        goto done;
       }
     }
 
@@ -142,12 +147,30 @@ ares_status_t ares_parse_ptr_reply_dnsrec(const ares_dns_record_t *dnsrec,
      * }
      */
 
-    /* Save most recent PTR record as the hostname */
-    hostname = ares_dns_rr_get_str(rr, ARES_RR_PTR_DNAME);
-    if (hostname == NULL) {
-      status = ARES_EBADRESP; /* LCOV_EXCL_LINE: DefensiveCoding */
-      goto done;              /* LCOV_EXCL_LINE: DefensiveCoding */
+    target = ares_dns_rr_get_str(rr, ARES_RR_PTR_DNAME);
+    /* The target is returned to the application as a hostname. Reject
+     * characters outside the hostname set so a malicious response cannot
+     * inject them (CVE-2021-3672); see ares_is_hostnamech(). */
+    if (target == NULL || !ares_is_hostname(target)) {
+      status = ARES_EBADRESP;
+      goto done;
     }
+
+    /* Whoever controls the reverse zone of an address chooses this name.  If
+     * it has the form of an IPv4 address, an application would take it for the
+     * address of the peer, e.g. in the node returned by ares_getnameinfo(),
+     * which is also where the real address goes if there is no name.  It can't
+     * be a hostname (RFC 1123 section 2.1), so ignore the record. */
+    status = ares_str_is_ipv4_form(target, ares_strlen(target), &is_ipv4_form);
+    if (status != ARES_SUCCESS) {
+      goto done;
+    }
+    if (is_ipv4_form) {
+      continue;
+    }
+
+    /* Save most recent PTR record as the hostname */
+    hostname = target;
 
     /* Append as an alias */
     alias = ares_strdup(hostname);
@@ -208,6 +231,8 @@ int ares_parse_ptr_reply(const unsigned char *abuf, int alen_int,
   size_t             alen;
   ares_dns_record_t *dnsrec = NULL;
   ares_status_t      status;
+
+  *host = NULL;
 
   if (alen_int < 0) {
     return ARES_EBADRESP;

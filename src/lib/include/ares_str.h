@@ -83,6 +83,39 @@ CARES_EXTERN void ares_str_trim(char *str);
 CARES_EXTERN void ares_str_lower(char *str);
 
 CARES_EXTERN unsigned char ares_tolower(unsigned char c);
+
+/*! Find the first occurrence of a character in a NULL-terminated string.
+ *  This takes the place of strchr(): newer C libraries make strchr() a macro
+ *  that needs C11 _Generic.  Use ares_strchr_mut() when the result is written
+ *  through.
+ *
+ *  \param[in] str  NULL-terminated string to search, may be NULL
+ *  \param[in] c    character to find.  The NULL terminator is never found.
+ *  \return pointer to the first occurrence of c in str, or NULL if not found,
+ *          if str is NULL or if c is '\0'
+ */
+CARES_EXTERN const char *ares_strchr(const char *str, char c);
+
+/*! Same as ares_strchr(), but for a modifiable string, so the caller can
+ *  write through the result, such as to terminate the string there.
+ *
+ *  \param[in] str  NULL-terminated string to search, may be NULL
+ *  \param[in] c    character to find.  The NULL terminator is never found.
+ *  \return pointer to the first occurrence of c in str, or NULL if not found,
+ *          if str is NULL or if c is '\0'
+ */
+CARES_EXTERN char *ares_strchr_mut(char *str, char c);
+
+/*! Get the value of a hexadecimal digit.  This does not depend on the locale
+ *  and accepts both upper and lower case.
+ *
+ *  \param[in]  c    character to convert
+ *  \param[out] val  value of the digit, 0 to 15.  Not touched if c is not a
+ *                   hexadecimal digit.
+ *  \return ARES_TRUE if c is a hexadecimal digit, ARES_FALSE otherwise (or
+ *          if val is NULL)
+ */
+CARES_EXTERN ares_bool_t ares_xdigit_val(unsigned char c, unsigned int *val);
 CARES_EXTERN unsigned char *ares_memmem(const unsigned char *big,
                                         size_t               big_len,
                                         const unsigned char *little,
@@ -92,6 +125,21 @@ CARES_EXTERN ares_bool_t ares_memeq(const unsigned char *ptr,
 CARES_EXTERN ares_bool_t ares_memeq_ci(const unsigned char *ptr,
                                        const unsigned char *val, size_t len);
 CARES_EXTERN ares_bool_t ares_is_hostname(const char *str);
+
+/*! Whether the string has the form of an IPv4 address: one to four numbers
+ *  separated by dots, each decimal, octal or hexadecimal with a 0x prefix, as
+ *  inet_aton() accepts.  The numbers are not range checked, since RFC 1123
+ *  section 2.1 rules out the form itself for a hostname.
+ *
+ *  \param[in]  str           String to evaluate, may be NULL if len is 0
+ *  \param[in]  len           Number of characters of the string to evaluate
+ *  \param[out] is_ipv4_form  ARES_TRUE if these characters have the form of an
+ *                            IPv4 address, ARES_FALSE if not
+ *  \return ARES_SUCCESS, ARES_ENOMEM if out of memory, or ARES_EFORMERR on
+ *          misuse
+ */
+CARES_EXTERN ares_status_t ares_str_is_ipv4_form(const char *str, size_t len,
+                                                 ares_bool_t *is_ipv4_form);
 
 /*! Validate the string provided is printable.  The length specified must be
  *  at least the size of the buffer provided.  If a NULL-terminator is hit
@@ -266,6 +314,26 @@ CARES_EXTERN ares_bool_t ares_str_caseendswith(const char *str,
  */
 CARES_EXTERN ares_bool_t ares_str_casestrip_suffix(char       *str,
                                                    const char *suffix);
+
+/*! Match a DNS name presented in a certificate, such as a subjectAltName
+ *  dNSName entry, against the name that is expected there (RFC 9525 section
+ *  6.3).  The names are compared label by label, case-insensitively (ASCII
+ *  only).  A "*" in the presented name is a wildcard only if it is the complete
+ *  leftmost label and other labels follow.  It then stands for exactly one
+ *  label.  Anywhere else it is an ordinary character, so a partial wildcard
+ *  such as "d*.example.com" does not match "dot.example.com".
+ *
+ *  Only the syntax is looked at: "*.com" matches "example.com".  Names with an
+ *  empty label never match, which includes a name with a trailing dot.
+ *
+ *  \param[in] presented Name from the certificate.  May be NULL.
+ *  \param[in] reference Name that is expected, never taken as a wildcard.  May
+ *                       be NULL.
+ *  \return ARES_TRUE on match.  ARES_FALSE if there is no match, if either name
+ *          is NULL, empty or not printable ASCII, or if out of memory.
+ */
+CARES_EXTERN ares_bool_t ares_str_dnsname_match(const char *presented,
+                                                const char *reference);
 
 /*! Append a string to the NULL-terminated string already in a fixed-size
  *  buffer, only if all of it fits.  Unlike a truncating copy, the

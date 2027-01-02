@@ -196,14 +196,9 @@ void ares_getnameinfo(ares_channel_t *channel, const struct sockaddr *sa,
     return;
   }
 
-  ares_channel_lock(channel);
-  /* Notifications raised along the way are delivered once this whole call
-   * has unwound, not from inside the internals it runs.  See
-   * ares_deferred_cb_enter(). */
-  ares_deferred_cb_enter(channel);
+  ares_channel_lock_notify(channel);
   ares_getnameinfo_int(channel, sa, salen, flags_int, callback, arg);
-  ares_deferred_cb_leave(channel);
-  ares_channel_unlock(channel);
+  ares_channel_unlock_notify(channel);
 }
 
 static void nameinfo_callback(void *arg, int status, int timeouts,
@@ -231,17 +226,32 @@ static void nameinfo_callback(void *arg, int status, int timeouts,
      */
 #ifdef HAVE_GETHOSTNAME
     if (niquery->flags & ARES_NI_NOFQDN) {
-      char                 buf[255] = "";
-      const unsigned char *domain;
+      char        buf[255] = "";
+      const char *domain;
       if (gethostname(buf, (GETHOSTNAME_TYPE_ARG2)sizeof(buf)) != 0) {
         buf[0] = '\0';
       }
-      buf[sizeof(buf) - 1] = '\0';
+      ARES_UNSAFE_BUFFERS(buf[sizeof(buf) - 1]) = '\0';
       /* Our domain is everything from the first dot of our own name on */
-      domain = ares_memmem((const unsigned char *)buf, ares_strlen(buf),
-                           (const unsigned char *)".", 1);
-      if (domain != NULL) {
-        ares_str_casestrip_suffix(host->h_name, (const char *)domain);
+      domain = ares_strchr(buf, '.');
+      if (domain != NULL && ares_str_caseendswith(host->h_name, domain)) {
+        ares_bool_t   is_ipv4_form;
+        /* "10.1.1.1.example.com" must not become "10.1.1.1": that would pass
+         * for an address, see ares_parse_ptr_reply_dnsrec(). */
+        ares_status_t rv = ares_str_is_ipv4_form(
+          host->h_name, ares_strlen(host->h_name) - ares_strlen(domain),
+          &is_ipv4_form);
+        if (rv != ARES_SUCCESS) {
+          /* LCOV_EXCL_START: OutOfMemory */
+          niquery->callback(niquery->arg, (int)rv, (int)niquery->timeouts, NULL,
+                            NULL);
+          ares_free(niquery);
+          return;
+          /* LCOV_EXCL_STOP */
+        }
+        if (!is_ipv4_form) {
+          ares_str_casestrip_suffix(host->h_name, domain);
+        }
       }
     }
 #endif
@@ -250,8 +260,11 @@ static void nameinfo_callback(void *arg, int status, int timeouts,
     ares_free(niquery);
     return;
   }
-  /* We couldn't find the host, but it's OK, we can use the IP */
-  else if (status == ARES_ENOTFOUND && !(niquery->flags & ARES_NI_NAMEREQD)) {
+  /* We couldn't find the host, but it's OK, we can use the IP.  A NOERROR
+   * PTR reply carrying answers but no usable PTR record yields ARES_ENODATA
+   * from ares_gethostbyaddr(); that also means the hostname is unavailable. */
+  else if ((status == ARES_ENOTFOUND || status == ARES_ENODATA) &&
+           !(niquery->flags & ARES_NI_NAMEREQD)) {
     char ipbuf[IPBUFSIZ];
     if (niquery->family == AF_INET) {
       ares_inet_ntop(AF_INET, &niquery->addr.addr4.sin_addr, ipbuf, IPBUFSIZ);
@@ -276,6 +289,11 @@ static void nameinfo_callback(void *arg, int status, int timeouts,
                       service);
     ares_free(niquery);
     return;
+  }
+  /* ARES_ENODATA is not a documented ares_getnameinfo() status; when a name
+   * was required and no usable PTR exists, report the host as not found. */
+  if (status == ARES_ENODATA) {
+    status = ARES_ENOTFOUND;
   }
   niquery->callback(niquery->arg, status, (int)niquery->timeouts, NULL, NULL);
   ares_free(niquery);
@@ -367,9 +385,16 @@ static void append_scopeid(const struct sockaddr_in6 *addr6, unsigned int flags,
   char tmpbuf[IF_NAMESIZE + 2] = "%";
   char scope[IF_NAMESIZE + 1];
 
+  /* A scope id of 0 is the default zone (RFC 4007 section 6), and the zone
+   * index may then be left out of the text form (RFC 4007 section 11.6),
+   * as getnameinfo(3) in glibc and the BSDs does. */
+  if (addr6->sin6_scope_id == 0) {
+    return;
+  }
+
 #  ifdef HAVE_IF_INDEXTONAME
-  is_ll   = IN6_IS_ADDR_LINKLOCAL(&addr6->sin6_addr);
-  is_mcll = IN6_IS_ADDR_MC_LINKLOCAL(&addr6->sin6_addr);
+  is_ll   = ARES_UNSAFE_BUFFERS(IN6_IS_ADDR_LINKLOCAL(&addr6->sin6_addr));
+  is_mcll = ARES_UNSAFE_BUFFERS(IN6_IS_ADDR_MC_LINKLOCAL(&addr6->sin6_addr));
   if ((flags & ARES_NI_NUMERICSCOPE) || (!is_ll && !is_mcll)) {
     snprintf(scope, sizeof(scope), "%lu", (unsigned long)addr6->sin6_scope_id);
   } else {
@@ -382,7 +407,7 @@ static void append_scopeid(const struct sockaddr_in6 *addr6, unsigned int flags,
   snprintf(scope, sizeof(scope), "%lu", (unsigned long)addr6->sin6_scope_id);
   (void)flags;
 #  endif
-  scope[IF_NAMESIZE] = '\0';
+  ARES_UNSAFE_BUFFERS(scope[IF_NAMESIZE]) = '\0';
 
   ares_str_append(tmpbuf, scope, sizeof(tmpbuf));
   /* Only append the scope id if all of it fits in the target buffer */
@@ -405,8 +430,7 @@ ares_status_t ares_is_onion_domain(const char *name, ares_bool_t *is_onion)
   /* An escape can change how the name splits into labels, e.g. "x.\111nion"
    * is sent as "x.onion" while "x\.onion" is the single label "x.onion".  So
    * a name with an escape is judged only by its decoded form. */
-  if (ares_memmem((const unsigned char *)name, ares_strlen(name),
-                  (const unsigned char *)"\\", 1) != NULL) {
+  if (ares_strchr(name, '\\') != NULL) {
     return ares_dns_name_in_tld(name, "onion", ARES_FALSE, is_onion);
   }
 

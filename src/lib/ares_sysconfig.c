@@ -101,15 +101,17 @@ static ares_status_t ares_init_sysconfig_mvs(const ares_channel_t *channel,
   }
 
   for (i = 0; i < count4; i++) {
-    struct sockaddr_in *addr_in = &(res->nsaddr_list[i]);
-    struct ares_addr    addr;
+    /* count4 is no more than the number of entries in nsaddr_list */
+    struct sockaddr_in *addr_in = ARES_UNSAFE_BUFFERS(&res->nsaddr_list[i]);
+    ares_sconfig_t      sc;
 
-    addr.addr.addr4.s_addr = addr_in->sin_addr.s_addr;
-    addr.family            = AF_INET;
+    memset(&sc, 0, sizeof(sc));
+    sc.addr.addr.addr4.s_addr = addr_in->sin_addr.s_addr;
+    sc.addr.family            = AF_INET;
+    sc.udp_port               = ntohs(addr_in->sin_port);
+    sc.tcp_port               = sc.udp_port;
 
-    status = ares_sconfig_append(channel, &sysconfig->sconfig, &addr,
-                                 ntohs(addr_in->sin_port),
-                                 ntohs(addr_in->sin_port), NULL);
+    status = ares_sconfig_append(channel, &sysconfig->sconfig, &sc);
 
     if (status != ARES_SUCCESS) {
       return status;
@@ -117,16 +119,19 @@ static ares_status_t ares_init_sysconfig_mvs(const ares_channel_t *channel,
   }
 
   for (i = 0; i < count6; i++) {
-    struct sockaddr_in6 *addr_in = &(v6->__stat_nsaddr_list[i]);
-    struct ares_addr     addr;
+    /* count6 is no more than the number of entries in __stat_nsaddr_list */
+    struct sockaddr_in6 *addr_in =
+      ARES_UNSAFE_BUFFERS(&v6->__stat_nsaddr_list[i]);
+    ares_sconfig_t sc;
 
-    addr.family = AF_INET6;
-    memcpy(&(addr.addr.addr6), &(addr_in->sin6_addr),
+    memset(&sc, 0, sizeof(sc));
+    sc.addr.family = AF_INET6;
+    memcpy(&(sc.addr.addr.addr6), &(addr_in->sin6_addr),
            sizeof(addr_in->sin6_addr));
+    sc.udp_port = ntohs(addr_in->sin6_port);
+    sc.tcp_port = sc.udp_port;
 
-    status = ares_sconfig_append(channel, &sysconfig->sconfig, &addr,
-                                 ntohs(addr_in->sin6_port),
-                                 ntohs(addr_in->sin6_port), NULL);
+    status = ares_sconfig_append(channel, &sysconfig->sconfig, &sc);
 
     if (status != ARES_SUCCESS) {
       return status;
@@ -148,29 +153,9 @@ static ares_status_t ares_init_sysconfig_riscos(const ares_channel_t *channel,
      system variable Inet$Resolvers, space separated. */
   line = ares_getenv("Inet$Resolvers");
   if (line) {
-    char *resolvers = ares_strdup(line);
-    char *pos;
-    char *space;
-
-    if (!resolvers) {
-      return ARES_ENOMEM;
-    }
-
-    pos = resolvers;
-    do {
-      space = strchr(pos, ' ');
-      if (space) {
-        *space = '\0';
-      }
-      status = ares_sconfig_append_fromstr(channel, &sysconfig->sconfig, pos,
-                                           ARES_TRUE);
-      if (status != ARES_SUCCESS) {
-        break;
-      }
-      pos = space + 1;
-    } while (space);
-
-    ares_free(resolvers);
+    /* Splits on spaces (and commas), skipping entries it can't parse */
+    status = ares_sconfig_append_fromstr(channel, &sysconfig->sconfig, line,
+                                         ARES_TRUE);
   }
 
   return status;
@@ -242,14 +227,15 @@ static ares_status_t ares_init_sysconfig_watt32(const ares_channel_t *channel,
 
   sock_init();
 
-  for (i = 0; def_nameservers[i]; i++) {
-    struct ares_addr addr;
+  /* def_nameservers ends with a 0 entry */
+  for (i = 0; ARES_UNSAFE_BUFFERS(def_nameservers[i]); i++) {
+    ares_sconfig_t sc;
 
-    addr.family            = AF_INET;
-    addr.addr.addr4.s_addr = htonl(def_nameservers[i]);
+    memset(&sc, 0, sizeof(sc));
+    sc.addr.family            = AF_INET;
+    sc.addr.addr.addr4.s_addr = htonl(ARES_UNSAFE_BUFFERS(def_nameservers[i]));
 
-    status =
-      ares_sconfig_append(channel, &sysconfig->sconfig, &addr, 0, 0, NULL);
+    status = ares_sconfig_append(channel, &sysconfig->sconfig, &sc);
 
     if (status != ARES_SUCCESS) {
       return status;
@@ -279,15 +265,17 @@ static ares_status_t ares_init_sysconfig_android(const ares_channel_t *channel,
    * is Java only. */
   dns_servers = ares_get_android_server_list(MAX_DNS_PROPERTIES, &num_servers);
   if (dns_servers != NULL) {
+    /* dns_servers has num_servers entries */
     for (i = 0; i < num_servers; i++) {
       status = ares_sconfig_append_fromstr(channel, &sysconfig->sconfig,
-                                           dns_servers[i], ARES_TRUE);
+                                           ARES_UNSAFE_BUFFERS(dns_servers[i]),
+                                           ARES_TRUE);
       if (status != ARES_SUCCESS) {
         break;
       }
     }
     for (i = 0; i < num_servers; i++) {
-      ares_free(dns_servers[i]);
+      ares_free(ARES_UNSAFE_BUFFERS(dns_servers[i]));
     }
     ares_free(dns_servers);
     if (status != ARES_SUCCESS) {
@@ -331,6 +319,39 @@ static ares_status_t ares_init_sysconfig_android(const ares_channel_t *channel,
 }
 #endif
 
+ares_status_t ares_sysconfig_append_confstr(ares_buf_t *buf, int name,
+                                            ares_confstr_func_t func)
+{
+  size_t         space = 1024;
+  size_t         len;
+  unsigned char *data;
+
+  data = ares_buf_append_start(buf, &space);
+  if (data == NULL) {
+    return ARES_ENOMEM;
+  }
+
+  /* The length includes the NULL terminator, and it is the length of the whole
+   * string even when only part of it was written. */
+  len = func(name, (char *)data, space);
+  if (len > space) {
+    space = len;
+    data  = ares_buf_append_start(buf, &space);
+    if (data == NULL) {
+      return ARES_ENOMEM;
+    }
+    len = func(name, (char *)data, space);
+  }
+
+  /* If it grew again since the first call there is only part of it, which can't
+   * be used. */
+  if (len > 1 && len <= space) {
+    ares_buf_append_finish(buf, len - 1);
+  }
+
+  return ARES_SUCCESS;
+}
+
 #if defined(__QNX__)
 static ares_status_t ares_init_sysconfig_qnx(const ares_channel_t *channel,
                                              ares_sysconfig_t     *sysconfig)
@@ -343,11 +364,9 @@ static ares_status_t ares_init_sysconfig_qnx(const ares_channel_t *channel,
    *   3. if confstr(_CS_DOMAIN, ...) this is the domain name.  Use this as
    *      preference over anything else found.
    */
-  ares_buf_t    *buf                = NULL;
-  unsigned char *data               = NULL;
-  size_t         data_size          = 0;
-  ares_bool_t    process_resolvconf = ARES_TRUE;
-  ares_status_t  status             = ARES_SUCCESS;
+  ares_buf_t   *buf                = NULL;
+  ares_bool_t   process_resolvconf = ARES_TRUE;
+  ares_status_t status             = ARES_SUCCESS;
 
   /* Prefer confstr(_CS_RESOLVE, ...) */
   buf = ares_buf_create();
@@ -356,19 +375,12 @@ static ares_status_t ares_init_sysconfig_qnx(const ares_channel_t *channel,
     goto done;
   }
 
-  data_size = 1024;
-  data      = ares_buf_append_start(buf, &data_size);
-  if (data == NULL) {
-    status = ARES_ENOMEM;
+  status = ares_sysconfig_append_confstr(buf, _CS_RESOLVE, confstr);
+  if (status != ARES_SUCCESS) {
     goto done;
   }
 
-  data_size = confstr(_CS_RESOLVE, (char *)data, data_size);
-  if (data_size > 1) {
-    /* confstr returns byte for NULL terminator, strip */
-    data_size--;
-
-    ares_buf_append_finish(buf, data_size);
+  if (ares_buf_len(buf) != 0) {
     /* Its odd, this uses _ instead of " " between keywords, otherwise the
      * format is the same as resolv.conf, replace. */
     ares_buf_replace(buf, (const unsigned char *)"_", 1,
@@ -438,19 +450,21 @@ static ares_status_t
   nscount = res_getservers(&res, addr, MAXNS);
 
   for (i = 0; i < (size_t)nscount; ++i) {
-    char           ipaddr[INET6_ADDRSTRLEN] = "";
-    char          *ipstr                    = NULL;
-    unsigned short port                     = 0;
-    unsigned int   ll_scope                 = 0;
+    /* res_getservers() returned no more than MAXNS entries */
+    const union res_sockaddr_union *sa = ARES_UNSAFE_BUFFERS(&addr[i]);
+    char                            ipaddr[INET6_ADDRSTRLEN] = "";
+    char                           *ipstr                    = NULL;
+    unsigned short                  port                     = 0;
+    unsigned int                    ll_scope                 = 0;
 
-    sa_family_t    family = addr[i].sin.sin_family;
+    sa_family_t                     family = sa->sin.sin_family;
     if (family == AF_INET) {
-      ares_inet_ntop(family, &addr[i].sin.sin_addr, ipaddr, sizeof(ipaddr));
-      port = ntohs(addr[i].sin.sin_port);
+      ares_inet_ntop(family, &sa->sin.sin_addr, ipaddr, sizeof(ipaddr));
+      port = ntohs(sa->sin.sin_port);
     } else if (family == AF_INET6) {
-      ares_inet_ntop(family, &addr[i].sin6.sin6_addr, ipaddr, sizeof(ipaddr));
-      port     = ntohs(addr[i].sin6.sin6_port);
-      ll_scope = addr[i].sin6.sin6_scope_id;
+      ares_inet_ntop(family, &sa->sin6.sin6_addr, ipaddr, sizeof(ipaddr));
+      port     = ntohs(sa->sin6.sin6_port);
+      ll_scope = sa->sin6.sin6_scope_id;
     } else {
       continue;
     }
@@ -516,8 +530,10 @@ static ares_status_t
     }
   }
 
-  for (i = 0; i < MAXDNSRCH && res.dnsrch[i] != NULL; i++) {
-    status = ares_array_append_str(&sysconfig->domains, res.dnsrch[i]);
+  for (i = 0; i < MAXDNSRCH && ARES_UNSAFE_BUFFERS(res.dnsrch[i]) != NULL;
+       i++) {
+    status = ares_array_append_str(&sysconfig->domains,
+                                   ARES_UNSAFE_BUFFERS(res.dnsrch[i]));
     if (status != ARES_SUCCESS) {
       goto done;
     }
@@ -615,7 +631,8 @@ ares_status_t ares_sysconfig_domains_idna(ares_sysconfig_t *sysconfig)
     }
   }
 
-  /* An empty list leaves the current channel configuration alone. */
+  /* An empty list clears the channel's search domains, or lets the
+   * hostname-derived default apply. */
   ares_array_destroy(domains);
   sysconfig->domains = NULL;
   if (ares_array_len(result) != 0) {
@@ -638,12 +655,35 @@ static void ares_sysconfig_free(ares_sysconfig_t *sysconfig)
   memset(sysconfig, 0, sizeof(*sysconfig));
 }
 
+/* "options trust-ad" is for all servers of the system configuration.  They are
+ * only marked if the channel clears the AD bit of the other ones.  Otherwise
+ * the mark has no effect, but would change what ares_get_servers_csv() returns
+ * on every system with this option, for example those with systemd-resolved. */
+static void ares_sysconfig_trust_servers(const ares_channel_t   *channel,
+                                         const ares_sysconfig_t *sysconfig)
+{
+  ares_llist_node_t *node;
+
+  if (!sysconfig->trust_ad ||
+      !(channel->flags & ARES_FLAG_CLEAR_UNTRUSTED_AD)) {
+    return;
+  }
+
+  for (node = ares_llist_node_first(sysconfig->sconfig); node != NULL;
+       node = ares_llist_node_next(node)) {
+    ares_sconfig_t *sconfig = ares_llist_node_val(node);
+
+    sconfig->trust_ad = ARES_TRUE;
+  }
+}
+
 static ares_status_t ares_sysconfig_apply(ares_channel_t   *channel,
                                           ares_sysconfig_t *sysconfig)
 {
   ares_status_t status;
 
   if (sysconfig->sconfig && !(channel->optmask & ARES_OPT_SERVERS)) {
+    ares_sysconfig_trust_servers(channel, sysconfig);
     status = ares_servers_update(channel, sysconfig->sconfig, ARES_FALSE);
     if (status != ARES_SUCCESS) {
       return status;
@@ -674,10 +714,33 @@ static ares_status_t ares_sysconfig_apply(ares_channel_t   *channel,
     channel->nsort    = sysconfig->nsortlist;
   }
 
-  if (sysconfig->domains && !(channel->optmask & ARES_OPT_DOMAINS)) {
-    ares_array_t *old  = channel->domains;
-    channel->domains   = sysconfig->domains;
-    sysconfig->domains = old;
+  /* Replace the channel's search list with whatever system configuration
+   * produced, unless the application passed ARES_OPT_DOMAINS.  This also
+   * clears a list from an earlier configuration when the search directive
+   * was removed (sysconfig->domains is NULL and domains_set is not set). */
+  if (!(channel->optmask & ARES_OPT_DOMAINS)) {
+    if (sysconfig->domains_set || sysconfig->domains != NULL) {
+      ares_array_t *old  = channel->domains;
+      channel->domains   = sysconfig->domains;
+      sysconfig->domains = old;
+      /* A search directive was seen, even if it was empty (e.g.
+       * LOCALDOMAIN="").  Remember the list came from system configuration
+       * so reinit replaces it and init does not add the hostname fallback. */
+      channel->domains_from_sysconfig = ARES_TRUE;
+    } else {
+      /* No search directive at all: drop any list left from an earlier
+       * configuration rather than keeping stale suffixes. */
+      ares_array_destroy(channel->domains);
+      channel->domains                = NULL;
+      channel->domains_from_sysconfig = ARES_FALSE;
+    }
+
+    /* Re-derive the hostname fallback when no search list is present so an
+     * initial init and a reinit agree, including on empty overrides. */
+    status = ares_init_domains_by_default(channel);
+    if (status != ARES_SUCCESS) {
+      return status;
+    }
   }
 
   if (!(channel->optmask & ARES_OPT_NDOTS)) {
@@ -699,6 +762,10 @@ static ares_status_t ares_sysconfig_apply(ares_channel_t   *channel,
   if (sysconfig->usevc) {
     channel->flags |= ARES_FLAG_USEVC;
   }
+
+  /* Not done by clearing the flag, which would not come back on a reinit
+   * without the option */
+  channel->no_dns0x20 = sysconfig->no_dns0x20;
 
   return ARES_SUCCESS;
 }

@@ -181,10 +181,10 @@ size_t ares_name_dot_cnt(const char *name, ares_bool_t *is_absolute)
   size_t      ndots    = 0;
   ares_bool_t absolute = ARES_FALSE;
 
-  for (p = name; p != NULL && *p != 0; p++) {
+  for (p = name; p != NULL && *p != 0; ARES_UNSAFE_BUFFERS(p++)) {
     absolute = ARES_FALSE;
     if (*p == '\\') {
-      p++;
+      ARES_UNSAFE_BUFFERS(p++);
       if (*p == 0) {
         break;
       }
@@ -242,6 +242,7 @@ ares_status_t ares_search_name_list(const ares_channel_t *channel,
   size_t        ndots    = 0;
   size_t        ndomains;
   size_t        i;
+  ares_bool_t   input_is_localhost = ARES_FALSE;
 
   *names = NULL;
 
@@ -343,6 +344,33 @@ ares_status_t ares_search_name_list(const ares_channel_t *channel,
   }
 
 done:
+  /* Never send a candidate that a search suffix or a HOSTALIASES entry
+   * turned into a special-use name:
+   *  - RFC 7686 section 2: .onion names must not be resolved through DNS.
+   *  - RFC 6761 section 6.3 item 3: name resolution APIs SHOULD NOT send
+   *    queries for localhost names to their configured caching DNS
+   *    server(s).  A name that is already a localhost name is left alone,
+   *    so ares_search("localhost") still sends it as given.
+   * Leave an empty list to the caller so ares_getaddrinfo() can still
+   * consult the hosts file. */
+  if (status == ARES_SUCCESS) {
+    status = ares_is_localhost(name, &input_is_localhost);
+  }
+  for (i = 0; status == ARES_SUCCESS && i < ares_array_len(list);) {
+    const char *candidate = ares_array_at_str(list, i);
+    ares_bool_t drop      = ARES_FALSE;
+
+    status = ares_is_onion_domain(candidate, &drop);
+    if (status == ARES_SUCCESS && !drop && !input_is_localhost) {
+      status = ares_is_localhost(candidate, &drop);
+    }
+    if (status == ARES_SUCCESS && drop) {
+      status = ares_array_remove_at(list, i);
+    } else {
+      i++;
+    }
+  }
+
   if (status == ARES_SUCCESS) {
     *names = list;
     list   = NULL;
@@ -418,6 +446,10 @@ static ares_status_t ares_search_int(ares_channel_t          *channel,
   if (status != ARES_SUCCESS) {
     goto fail;
   }
+  if (ares_array_len(squery->names) == 0) {
+    status = ARES_ENOTFOUND;
+    goto fail;
+  }
 
   status = ares_search_next(channel, squery, &skip_cleanup);
   if (status != ARES_SUCCESS) {
@@ -488,16 +520,19 @@ void ares_search(ares_channel_t *channel, const char *name, int dnsclass,
   size_t             max_udp_size;
   ares_dns_flags_t   rd_flag;
   void              *carg = NULL;
-  ares_bool_t        refused;
   if (channel == NULL || name == NULL) {
     return;
   }
 
-  ares_channel_lock(channel);
-  refused = ares_channel_refuses_silently(channel);
-  ares_channel_unlock(channel);
-  if (refused) {
-    return;
+  /* Hold the lock and a deferred-callback region across the whole call, as
+   * the other entry points do, including the argument and allocation
+   * failures that invoke the callback before any lookup starts: that is what
+   * lets ares_destroy() recognize a call from within the callback and ignore
+   * it.  See ares_channel_lock_notify(). */
+  ares_channel_lock_notify(channel);
+
+  if (ares_channel_refuses_silently(channel)) {
+    goto done;
   }
 
   /* For now, ares_search_int() uses the ares_callback prototype. We need to
@@ -508,7 +543,7 @@ void ares_search(ares_channel_t *channel, const char *name, int dnsclass,
   carg = ares_dnsrec_convert_arg(callback, arg);
   if (carg == NULL) {
     callback(arg, ARES_ENOMEM, 0, NULL, 0);
-    return;
+    goto done;
   }
 
   rd_flag      = !(channel->flags & ARES_FLAG_NORECURSE) ? ARES_FLAG_RD : 0;
@@ -519,17 +554,13 @@ void ares_search(ares_channel_t *channel, const char *name, int dnsclass,
   if (status != ARES_SUCCESS) {
     callback(arg, (int)status, 0, NULL, 0);
     ares_free(carg);
-    return;
+    goto done;
   }
 
-  ares_channel_lock(channel);
-  /* Notifications raised along the way are delivered once this whole call
-   * has unwound, not from inside the internals it runs.  See
-   * ares_deferred_cb_enter(). */
-  ares_deferred_cb_enter(channel);
   ares_search_int(channel, dnsrec, ares_dnsrec_convert_cb, carg);
-  ares_deferred_cb_leave(channel);
-  ares_channel_unlock(channel);
+
+done:
+  ares_channel_unlock_notify(channel);
 
   ares_dns_record_destroy(dnsrec);
 }
@@ -545,14 +576,9 @@ ares_status_t ares_search_dnsrec(ares_channel_t          *channel,
     return ARES_EFORMERR; /* LCOV_EXCL_LINE: DefensiveCoding */
   }
 
-  ares_channel_lock(channel);
-  /* Notifications raised along the way are delivered once this whole call
-   * has unwound, not from inside the internals it runs.  See
-   * ares_deferred_cb_enter(). */
-  ares_deferred_cb_enter(channel);
+  ares_channel_lock_notify(channel);
   status = ares_search_int(channel, dnsrec, callback, arg);
-  ares_deferred_cb_leave(channel);
-  ares_channel_unlock(channel);
+  ares_channel_unlock_notify(channel);
 
   return status;
 }
@@ -601,7 +627,7 @@ ares_status_t ares_lookup_hostaliases(const ares_channel_t *channel,
   }
 
   /* If a domain has a '.', its not allowed to perform an alias lookup */
-  if (strchr(name, '.') != NULL) {
+  if (ares_strchr(name, '.') != NULL) {
     return ARES_ENOTFOUND;
   }
 

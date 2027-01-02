@@ -114,6 +114,14 @@ unsigned short ares_dns_record_get_flags(const ares_dns_record_t *dnsrec)
   return dnsrec->flags;
 }
 
+void ares_dns_record_set_flags(ares_dns_record_t *dnsrec, unsigned short flags)
+{
+  if (dnsrec == NULL) {
+    return;
+  }
+  dnsrec->flags = flags;
+}
+
 ares_dns_opcode_t ares_dns_record_get_opcode(const ares_dns_record_t *dnsrec)
 {
   if (dnsrec == NULL) {
@@ -358,6 +366,17 @@ ares_status_t ares_dns_record_query_get(const ares_dns_record_t *dnsrec,
                                         ares_dns_class_t    *qclass)
 {
   const ares_dns_qd_t *qd;
+
+  if (name != NULL) {
+    *name = NULL;
+  }
+  if (qtype != NULL) {
+    *qtype = 0;
+  }
+  if (qclass != NULL) {
+    *qclass = 0;
+  }
+
   if (dnsrec == NULL || idx >= ares_array_len(dnsrec->qd)) {
     return ARES_EFORMERR;
   }
@@ -436,14 +455,17 @@ ares_status_t ares_dns_record_rr_add(ares_dns_rr_t    **rr_out,
   ares_status_t  status;
   size_t         idx;
 
-  if (dnsrec == NULL || name == NULL || rr_out == NULL ||
-      !ares_dns_section_isvalid(sect) ||
-      !ares_dns_rec_type_isvalid(type, ARES_FALSE) ||
-      !ares_dns_class_isvalid(rclass, type, ARES_FALSE)) {
+  if (rr_out == NULL) {
     return ARES_EFORMERR;
   }
 
   *rr_out = NULL;
+
+  if (dnsrec == NULL || name == NULL || !ares_dns_section_isvalid(sect) ||
+      !ares_dns_rec_type_isvalid(type, ARES_FALSE) ||
+      !ares_dns_class_isvalid(rclass, type, ARES_FALSE)) {
+    return ARES_EFORMERR;
+  }
 
   switch (sect) {
     case ARES_SECTION_ANSWER:
@@ -1009,6 +1031,10 @@ const unsigned char *ares_dns_rr_get_bin(const ares_dns_rr_t *dns_rr,
   unsigned char * const *bin     = NULL;
   size_t const          *bin_len = NULL;
 
+  if (len != NULL) {
+    *len = 0;
+  }
+
   if ((ares_dns_rr_key_datatype(key) != ARES_DATATYPE_BIN &&
        ares_dns_rr_key_datatype(key) != ARES_DATATYPE_BINP &&
        ares_dns_rr_key_datatype(key) != ARES_DATATYPE_ABINP) ||
@@ -1065,6 +1091,10 @@ const unsigned char *ares_dns_rr_get_abin(const ares_dns_rr_t *dns_rr,
                                           size_t *len)
 {
   ares_dns_multistring_t * const *strs;
+
+  if (len != NULL) {
+    *len = 0;
+  }
 
   if (ares_dns_rr_key_datatype(key) != ARES_DATATYPE_ABINP) {
     return NULL;
@@ -1491,6 +1521,147 @@ ares_status_t ares_dns_rr_set_str(ares_dns_rr_t *dns_rr, ares_dns_rr_key_t key,
   return status;
 }
 
+static ares_status_t ares_dns_rr_key_restore_case(ares_dns_rr_t    *rr,
+                                                  ares_dns_rr_key_t key,
+                                                  ares_buf_t       *orig_wire)
+{
+  char         *name = NULL;
+  ares_status_t status;
+
+  status =
+    ares_dns_name_restore_case(ares_dns_rr_get_str(rr, key), orig_wire, &name);
+  if (status != ARES_SUCCESS || name == NULL) {
+    return status;
+  }
+
+  status = ares_dns_rr_set_str_own(rr, key, name);
+  if (status != ARES_SUCCESS) {
+    ares_free(name); /* LCOV_EXCL_LINE: DefensiveCoding */
+  }
+  return status;
+}
+
+static ares_status_t ares_dns_rr_restore_case(ares_dns_rr_t *rr,
+                                              ares_buf_t    *orig_wire)
+{
+  char             *name = NULL;
+  ares_dns_rr_key_t key;
+  ares_status_t     status;
+
+  status = ares_dns_name_restore_case(rr->name, orig_wire, &name);
+  if (status != ARES_SUCCESS) {
+    return status; /* LCOV_EXCL_LINE: OutOfMemory */
+  }
+  if (name != NULL) {
+    ares_free(rr->name);
+    rr->name = name;
+  }
+
+  /* The names in the data can also have the case of this question, or of an
+   * earlier one from the cache of the server.  A new type with a name needs to
+   * be added here.  RRSIG and NSEC are left out on purpose: the case of their
+   * names can matter for DNSSEC. */
+  switch (rr->type) {
+    case ARES_REC_TYPE_NS:
+      key = ARES_RR_NS_NSDNAME;
+      break;
+    case ARES_REC_TYPE_CNAME:
+      key = ARES_RR_CNAME_CNAME;
+      break;
+    case ARES_REC_TYPE_SOA:
+      status = ares_dns_rr_key_restore_case(rr, ARES_RR_SOA_MNAME, orig_wire);
+      if (status != ARES_SUCCESS) {
+        return status; /* LCOV_EXCL_LINE: OutOfMemory */
+      }
+      key = ARES_RR_SOA_RNAME;
+      break;
+    case ARES_REC_TYPE_PTR:
+      key = ARES_RR_PTR_DNAME;
+      break;
+    case ARES_REC_TYPE_MX:
+      key = ARES_RR_MX_EXCHANGE;
+      break;
+    case ARES_REC_TYPE_SIG:
+      key = ARES_RR_SIG_SIGNERS_NAME;
+      break;
+    case ARES_REC_TYPE_SRV:
+      key = ARES_RR_SRV_TARGET;
+      break;
+    case ARES_REC_TYPE_NAPTR:
+      key = ARES_RR_NAPTR_REPLACEMENT;
+      break;
+    case ARES_REC_TYPE_SVCB:
+      key = ARES_RR_SVCB_TARGET;
+      break;
+    case ARES_REC_TYPE_HTTPS:
+      key = ARES_RR_HTTPS_TARGET;
+      break;
+    default:
+      return ARES_SUCCESS;
+  }
+
+  return ares_dns_rr_key_restore_case(rr, key, orig_wire);
+}
+
+ares_status_t ares_dns_record_restore_case(ares_dns_record_t *dnsrec,
+                                           const char        *orig_name)
+{
+  ares_buf_t        *orig_wire = NULL;
+  ares_dns_section_t sect;
+  ares_status_t      status;
+  size_t             i;
+
+  if (orig_name == NULL) {
+    return ARES_SUCCESS;
+  }
+
+  orig_wire = ares_buf_create();
+  if (orig_wire == NULL) {
+    return ARES_ENOMEM; /* LCOV_EXCL_LINE: OutOfMemory */
+  }
+
+  status = ares_dns_name_to_wire(orig_wire, ARES_DNS_NAME_CHARS_ANY, orig_name);
+  if (status == ARES_EBADNAME) {
+    /* It can't have been sent */
+    status = ARES_SUCCESS;
+    goto done;
+  }
+  if (status != ARES_SUCCESS) {
+    goto done; /* LCOV_EXCL_LINE: OutOfMemory */
+  }
+
+  for (i = 0; i < ares_dns_record_query_cnt(dnsrec); i++) {
+    const char *qname = NULL;
+    char       *name  = NULL;
+
+    status = ares_dns_record_query_get(dnsrec, i, &qname, NULL, NULL);
+    if (status == ARES_SUCCESS) {
+      status = ares_dns_name_restore_case(qname, orig_wire, &name);
+    }
+    if (status == ARES_SUCCESS && name != NULL) {
+      status = ares_dns_record_query_set_name(dnsrec, i, name);
+    }
+    ares_free(name);
+    if (status != ARES_SUCCESS) {
+      goto done; /* LCOV_EXCL_LINE: OutOfMemory */
+    }
+  }
+
+  for (sect = ARES_SECTION_ANSWER; sect <= ARES_SECTION_ADDITIONAL; sect++) {
+    for (i = 0; i < ares_dns_record_rr_cnt(dnsrec, sect); i++) {
+      status = ares_dns_rr_restore_case(ares_dns_record_rr_get(dnsrec, sect, i),
+                                        orig_wire);
+      if (status != ARES_SUCCESS) {
+        goto done; /* LCOV_EXCL_LINE: OutOfMemory */
+      }
+    }
+  }
+
+done:
+  ares_buf_destroy(orig_wire);
+  return status;
+}
+
 ares_status_t ares_dns_rr_set_abin_own(ares_dns_rr_t          *dns_rr,
                                        ares_dns_rr_key_t       key,
                                        ares_dns_multistring_t *strs)
@@ -1716,14 +1887,112 @@ ares_status_t ares_dns_rr_del_opt_byid(ares_dns_rr_t    *dns_rr,
   return ARES_SUCCESS;
 }
 
+/* Append the low cnt hex digits of val, least significant first, each followed
+ * by a dot. */
+static ares_status_t ares_dns_ptr_append_nibbles(ares_buf_t   *buf,
+                                                 unsigned long val, size_t cnt)
+{
+  for (; cnt > 0; cnt--) {
+    unsigned char digit = (unsigned char)(val & 0xF);
+    ares_status_t status;
+
+    status = ares_buf_append_byte(
+      buf, (unsigned char)(digit < 10 ? '0' + digit : 'a' + (digit - 10)));
+    if (status != ARES_SUCCESS) {
+      return status; /* LCOV_EXCL_LINE: OutOfMemory */
+    }
+
+    status = ares_buf_append_byte(buf, '.');
+    if (status != ARES_SUCCESS) {
+      return status; /* LCOV_EXCL_LINE: OutOfMemory */
+    }
+
+    val >>= 4;
+  }
+
+  return ARES_SUCCESS;
+}
+
+/* RFC 1035 3.5: the address octets in decimal, last octet first, under
+ * in-addr.arpa. */
+static ares_status_t ares_dns_ptr_append_ipv4(ares_buf_t           *buf,
+                                              const struct in_addr *addr4)
+{
+  unsigned long val = ntohl(addr4->s_addr);
+  size_t        i;
+
+  for (i = 0; i < 4; i++) {
+    ares_status_t status;
+
+    status = ares_buf_append_num_dec(buf, (size_t)(val & 0xFF), 0);
+    if (status != ARES_SUCCESS) {
+      return status; /* LCOV_EXCL_LINE: OutOfMemory */
+    }
+
+    status = ares_buf_append_byte(buf, '.');
+    if (status != ARES_SUCCESS) {
+      return status; /* LCOV_EXCL_LINE: OutOfMemory */
+    }
+
+    val >>= 8;
+  }
+
+  return ares_buf_append_str(buf, "in-addr.arpa");
+}
+
+/* An IPv6 address as four words, w0 being the most significant. */
+typedef struct {
+  unsigned int w0;
+  unsigned int w1;
+  unsigned int w2;
+  unsigned int w3;
+} ares_dns_ptr_words_t;
+
+/* Fails to compile if the words don't overlay the 16 byte address exactly, such
+ * as on a platform where int isn't 32 bits. */
+typedef char ares_dns_ptr_words_size_check
+  [sizeof(ares_dns_ptr_words_t) == sizeof(struct ares_in6_addr) ? 1 : -1];
+
+/* RFC 3596 2.5: the address nibbles in hex, last nibble first, under
+ * ip6.arpa. */
+static ares_status_t ares_dns_ptr_append_ipv6(ares_buf_t                 *buf,
+                                              const struct ares_in6_addr *addr6)
+{
+  ares_dns_ptr_words_t words;
+  ares_status_t        status;
+
+  memcpy(&words, addr6, sizeof(*addr6));
+
+  status = ares_dns_ptr_append_nibbles(buf, ntohl(words.w3), 8);
+  if (status != ARES_SUCCESS) {
+    goto done; /* LCOV_EXCL_LINE: OutOfMemory */
+  }
+
+  status = ares_dns_ptr_append_nibbles(buf, ntohl(words.w2), 8);
+  if (status != ARES_SUCCESS) {
+    goto done; /* LCOV_EXCL_LINE: OutOfMemory */
+  }
+
+  status = ares_dns_ptr_append_nibbles(buf, ntohl(words.w1), 8);
+  if (status != ARES_SUCCESS) {
+    goto done; /* LCOV_EXCL_LINE: OutOfMemory */
+  }
+
+  status = ares_dns_ptr_append_nibbles(buf, ntohl(words.w0), 8);
+  if (status != ARES_SUCCESS) {
+    goto done; /* LCOV_EXCL_LINE: OutOfMemory */
+  }
+
+  status = ares_buf_append_str(buf, "ip6.arpa");
+
+done:
+  return status;
+}
+
 char *ares_dns_addr_to_ptr(const struct ares_addr *addr)
 {
-  ares_buf_t                *buf     = NULL;
-  const unsigned char       *ptr     = NULL;
-  size_t                     ptr_len = 0;
-  size_t                     i;
-  ares_status_t              status;
-  static const unsigned char hexbytes[] = "0123456789abcdef";
+  ares_buf_t   *buf = NULL;
+  ares_status_t status;
 
   if (addr->family != AF_INET && addr->family != AF_INET6) {
     goto fail;
@@ -1735,47 +2004,9 @@ char *ares_dns_addr_to_ptr(const struct ares_addr *addr)
   }
 
   if (addr->family == AF_INET) {
-    ptr     = (const unsigned char *)&addr->addr.addr4;
-    ptr_len = 4;
+    status = ares_dns_ptr_append_ipv4(buf, &addr->addr.addr4);
   } else {
-    ptr     = (const unsigned char *)&addr->addr.addr6;
-    ptr_len = 16;
-  }
-
-  for (i = ptr_len; i > 0; i--) {
-    if (addr->family == AF_INET) {
-      status = ares_buf_append_num_dec(buf, (size_t)ptr[i - 1], 0);
-    } else {
-      unsigned char c;
-
-      c      = ptr[i - 1] & 0xF;
-      status = ares_buf_append_byte(buf, hexbytes[c]);
-      if (status != ARES_SUCCESS) {
-        goto fail;
-      }
-
-      status = ares_buf_append_byte(buf, '.');
-      if (status != ARES_SUCCESS) {
-        goto fail;
-      }
-
-      c      = (ptr[i - 1] >> 4) & 0xF;
-      status = ares_buf_append_byte(buf, hexbytes[c]);
-    }
-    if (status != ARES_SUCCESS) {
-      goto fail;
-    }
-
-    status = ares_buf_append_byte(buf, '.');
-    if (status != ARES_SUCCESS) {
-      goto fail;
-    }
-  }
-
-  if (addr->family == AF_INET) {
-    status = ares_buf_append(buf, (const unsigned char *)"in-addr.arpa", 12);
-  } else {
-    status = ares_buf_append(buf, (const unsigned char *)"ip6.arpa", 8);
+    status = ares_dns_ptr_append_ipv6(buf, &addr->addr.addr6);
   }
   if (status != ARES_SUCCESS) {
     goto fail;

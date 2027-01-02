@@ -161,6 +161,18 @@ void ares_deferred_cb_leave(ares_channel_t *channel)
   ares_deferred_cb_flush(channel);
 }
 
+void ares_channel_lock_notify(ares_channel_t *channel)
+{
+  ares_channel_lock(channel);
+  ares_deferred_cb_enter(channel);
+}
+
+void ares_channel_unlock_notify(ares_channel_t *channel)
+{
+  ares_deferred_cb_leave(channel);
+  ares_channel_unlock(channel);
+}
+
 ares_bool_t ares_conn_sock_state_cb_close(ares_conn_t *conn)
 {
   ares_channel_t       *channel = conn->server->channel;
@@ -241,8 +253,8 @@ void ares_conn_sock_state_cb_update(ares_conn_t            *conn,
   conn->state_flags |= flags;
 }
 
-ares_conn_err_t ares_conn_read(ares_conn_t *conn, void *data, size_t len,
-                               size_t *read_bytes)
+ares_conn_err_t ares_conn_read_raw(ares_conn_t *conn, void *data, size_t len,
+                                   size_t *read_bytes)
 {
   ares_channel_t *channel = conn->server->channel;
   ares_conn_err_t err;
@@ -273,8 +285,7 @@ ares_conn_err_t ares_conn_read(ares_conn_t *conn, void *data, size_t len,
      * the server's real port just as easily. */
     if (err == ARES_CONN_ERR_SUCCESS &&
         !ares_sockaddr_addr_port_eq((struct sockaddr *)&sa_storage,
-                                    &conn->server->addr,
-                                    conn->server->udp_port)) {
+                                    &conn->server->addr, conn->port)) {
       err = ARES_CONN_ERR_WOULDBLOCK;
     }
 #endif
@@ -310,8 +321,6 @@ static ares_status_t ares_conn_set_sockaddr(const ares_conn_t *conn,
                                             ares_socklen_t    *salen)
 {
   const ares_server_t *server = conn->server;
-  unsigned short       port =
-    conn->flags & ARES_CONN_FLAG_TCP ? server->tcp_port : server->udp_port;
   struct sockaddr_in  *sin;
   struct sockaddr_in6 *sin6;
 
@@ -324,7 +333,7 @@ static ares_status_t ares_conn_set_sockaddr(const ares_conn_t *conn,
       *salen = sizeof(*sin);
       memset(sin, 0, sizeof(*sin));
       sin->sin_family = AF_INET;
-      sin->sin_port   = htons(port);
+      sin->sin_port   = htons(conn->port);
       memcpy(&sin->sin_addr, &server->addr.addr.addr4, sizeof(sin->sin_addr));
       return ARES_SUCCESS;
     case AF_INET6:
@@ -335,7 +344,7 @@ static ares_status_t ares_conn_set_sockaddr(const ares_conn_t *conn,
       *salen = sizeof(*sin6);
       memset(sin6, 0, sizeof(*sin6));
       sin6->sin6_family = AF_INET6;
-      sin6->sin6_port   = htons(port);
+      sin6->sin6_port   = htons(conn->port);
       memcpy(&sin6->sin6_addr, &server->addr.addr.addr6,
              sizeof(sin6->sin6_addr));
 #ifdef HAVE_STRUCT_SOCKADDR_IN6_SIN6_SCOPE_ID
@@ -391,8 +400,8 @@ static ares_status_t ares_conn_set_self_ip(ares_conn_t *conn, ares_bool_t early)
   return ARES_SUCCESS;
 }
 
-ares_conn_err_t ares_conn_write(ares_conn_t *conn, const void *data, size_t len,
-                                size_t *written)
+ares_conn_err_t ares_conn_write_raw(ares_conn_t *conn, const void *data,
+                                    size_t len, size_t *written)
 {
   ares_channel_t         *channel = conn->server->channel;
   ares_bool_t             is_tfo  = ARES_FALSE;
@@ -466,14 +475,36 @@ done:
   return err;
 }
 
+ares_conn_err_t ares_conn_read(ares_conn_t *conn, void *data, size_t len,
+                               size_t *read_bytes)
+{
+  if (conn->flags & ARES_CONN_FLAG_TLS) {
+    return ares_conn_tls_read(conn, data, len, read_bytes);
+  }
+  return ares_conn_read_raw(conn, data, len, read_bytes);
+}
+
+ares_conn_err_t ares_conn_write(ares_conn_t *conn, ares_buf_t *buf, size_t len,
+                                size_t *written)
+{
+  size_t avail = 0;
+
+  if (conn->flags & ARES_CONN_FLAG_TLS) {
+    return ares_conn_tls_write(conn, buf, len, written);
+  }
+
+  /* len never exceeds what ares_conn_flush() found queued */
+  *written = 0;
+  return ares_conn_write_raw(conn, ares_buf_peek(buf, &avail), len, written);
+}
+
 ares_status_t ares_conn_flush(ares_conn_t *conn)
 {
-  const unsigned char *data;
-  size_t               data_len;
-  size_t               count;
-  ares_conn_err_t      err;
-  ares_status_t        status;
-  ares_bool_t          tfo = ARES_FALSE;
+  size_t          data_len;
+  size_t          count;
+  ares_conn_err_t err;
+  ares_status_t   status;
+  ares_bool_t     tfo = ARES_FALSE;
 
   if (conn == NULL) {
     return ARES_EFORMERR;
@@ -490,28 +521,30 @@ ares_status_t ares_conn_flush(ares_conn_t *conn)
     }
 
     if (conn->flags & ARES_CONN_FLAG_TCP) {
-      data = ares_buf_peek(conn->out_buf, &data_len);
+      data_len = ares_buf_len(conn->out_buf);
+      err      = ares_conn_write(conn, conn->out_buf, data_len, &count);
     } else {
       unsigned short msg_len;
 
-      /* Read length, then provide buffer without length */
+      /* Read length, then provide the message that follows it.  Both stay in
+       * the buffer until the message has been written. */
       ares_buf_tag(conn->out_buf);
       status = ares_buf_fetch_be16(conn->out_buf, &msg_len);
       if (status != ARES_SUCCESS) {
         return status;
       }
-      ares_buf_tag_rollback(conn->out_buf);
 
-      data = ares_buf_peek(conn->out_buf, &data_len);
-      if (data_len < (size_t)(msg_len + 2)) {
+      if (ares_buf_len(conn->out_buf) < msg_len) {
+        ares_buf_tag_rollback(conn->out_buf);
         status = ARES_EFORMERR;
         goto done;
       }
-      data     += 2;
-      data_len  = msg_len;
+      data_len = msg_len;
+
+      err = ares_conn_write(conn, conn->out_buf, data_len, &count);
+      ares_buf_tag_rollback(conn->out_buf);
     }
 
-    err = ares_conn_write(conn, data, data_len, &count);
     if (err == ARES_CONN_ERR_NOBUFS && !(conn->flags & ARES_CONN_FLAG_TCP)) {
       /* A queue below the socket dropped the datagram.  Linux reports this
        * only with IP_RECVERR; macOS and the BSDs report it without any option.
@@ -522,6 +555,8 @@ ares_status_t ares_conn_flush(ares_conn_t *conn)
     }
     if (err != ARES_CONN_ERR_SUCCESS) {
       if (err != ARES_CONN_ERR_WOULDBLOCK) {
+        /* Including ARES_CONN_ERR_SECURITY: a failed verification is retried
+         * like a refused connection (a terminal status is #1255) */
         status = ARES_ECONNREFUSED;
         goto done;
       }
@@ -546,15 +581,18 @@ done:
   if (status == ARES_SUCCESS) {
     ares_conn_state_flags_t flags = ARES_CONN_STATE_READ;
 
-    /* When using TFO, the we need to enabling waiting on a write event to
-     * be notified of when a connection is actually established */
-    if (tfo) {
+    if (conn->flags & ARES_CONN_FLAG_TLS) {
+      flags = ares_conn_tls_wait_flags(conn);
+    } else if (ares_buf_len(conn->out_buf)) {
+      /* If data remains queued (a partial TCP write or a UDP datagram the
+       * socket reported as would-block), we need to also wait on a write
+       * event */
       flags |= ARES_CONN_STATE_WRITE;
     }
 
-    /* If data remains queued (a partial TCP write or a UDP datagram the socket
-     * reported as would-block), we need to also wait on a write event */
-    if (ares_buf_len(conn->out_buf)) {
+    /* When using TFO, the we need to enabling waiting on a write event to
+     * be notified of when a connection is actually established */
+    if (tfo) {
       flags |= ARES_CONN_STATE_WRITE;
     }
 
@@ -582,7 +620,8 @@ static ares_status_t ares_conn_connect(ares_conn_t           *conn,
 
 ares_status_t ares_open_connection(ares_conn_t   **conn_out,
                                    ares_channel_t *channel,
-                                   ares_server_t *server, ares_bool_t is_tcp)
+                                   ares_server_t *server, ares_bool_t is_tcp,
+                                   unsigned short designated_port)
 {
   ares_status_t           status;
   struct sockaddr_storage sa_storage;
@@ -590,10 +629,14 @@ ares_status_t ares_open_connection(ares_conn_t   **conn_out,
   struct sockaddr        *sa    = (struct sockaddr *)&sa_storage;
   ares_conn_t            *conn;
   ares_llist_node_t      *node  = NULL;
-  int                     stype = is_tcp ? SOCK_STREAM : SOCK_DGRAM;
+  int                     stype;
   ares_conn_state_flags_t state_flags;
 
   *conn_out = NULL;
+  if (designated_port != 0) {
+    is_tcp = ARES_TRUE;
+  }
+  stype = is_tcp ? SOCK_STREAM : SOCK_DGRAM;
 
   conn = ares_malloc(sizeof(*conn));
   if (conn == NULL) {
@@ -605,6 +648,12 @@ ares_status_t ares_open_connection(ares_conn_t   **conn_out,
   conn->server          = server;
   conn->queries_to_conn = ares_llist_create(NULL);
   conn->flags           = is_tcp ? ARES_CONN_FLAG_TCP : ARES_CONN_FLAG_NONE;
+  if (designated_port != 0) {
+    conn->flags |= ARES_CONN_FLAG_DESIGNATED;
+    conn->port   = designated_port;
+  } else {
+    conn->port = is_tcp ? server->tcp_port : server->udp_port;
+  }
   conn->out_buf         = ares_buf_create();
   conn->in_buf          = ares_buf_create();
 
@@ -616,8 +665,17 @@ ares_status_t ares_open_connection(ares_conn_t   **conn_out,
     /* LCOV_EXCL_STOP */
   }
 
+  /* is_tcp is always set for a TLS server: ares_send_query_int() forces TCP */
+  if (server->tls.use_tls || designated_port != 0) {
+    status = ares_conn_tls_create(conn);
+    if (status != ARES_SUCCESS) {
+      goto done;
+    }
+  }
+
   /* Try to enable TFO always if using TCP. it will fail later on if its
-   * really not supported when we try to enable it on the socket. */
+   * really not supported when we try to enable it on the socket.  With TLS
+   * the ClientHello (and any early data) rides the SYN. */
   if (conn->flags & ARES_CONN_FLAG_TCP) {
     conn->flags |= ARES_CONN_FLAG_TFO;
   }
@@ -740,7 +798,7 @@ ares_status_t ares_open_connection(ares_conn_t   **conn_out,
     ares_conn_sock_state_cb_update(conn, state_flags);
   }
 
-  if (is_tcp) {
+  if (is_tcp && designated_port == 0) {
     server->tcp_conn = conn;
   }
 
@@ -748,6 +806,7 @@ done:
   if (status != ARES_SUCCESS) {
     ares_llist_node_claim(node);
     ares_llist_destroy(conn->queries_to_conn);
+    ares_conn_tls_destroy(conn);
     ares_socket_close(channel, conn->fd);
     ares_buf_destroy(conn->out_buf);
     ares_buf_destroy(conn->in_buf);
