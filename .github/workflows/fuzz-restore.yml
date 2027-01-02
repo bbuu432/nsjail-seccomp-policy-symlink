@@ -1,0 +1,54 @@
+name: fuzz-restore
+
+on:
+  push:
+    branches:
+      - burner-cares-fuzz-restore
+  workflow_dispatch:
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Build sanitized c-ares static library
+        run: |
+          cmake -B build -G Ninja \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCARES_STATIC=ON -DCARES_SHARED=OFF -DCARES_BUILD_TESTS=OFF \
+            -DCMAKE_C_FLAGS="-g -O1 -fsanitize=address,undefined,fuzzer-no-link -fno-omit-frame-pointer"
+          cmake --build build --target c-ares
+          find build -name 'libcares*.a' -print
+      - name: Build restore fuzzer
+        env:
+          ASAN_OPTIONS: "detect_leaks=0:abort_on_error=1:symbolize=1"
+          UBSAN_OPTIONS: "halt_on_error=1:print_stacktrace=1"
+        run: |
+          set -euo pipefail
+          LIB=$(find build -name 'libcares*.a' | head -1)
+          test -n "$LIB"
+          COMMON="-g -O1 -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -DHAVE_CONFIG_H -I. -Iinclude -Isrc/lib -Isrc/lib/include -Ibuild"
+          clang $COMMON test/ares-test-fuzz-restore.c "$LIB" -lpthread -o fuzz_restore
+          mkdir -p corpus_restore artifacts
+          cp test/fuzzinput/* corpus_restore/
+          set +e
+          ./fuzz_restore corpus_restore -max_total_time=150 -timeout=15 \
+            -rss_limit_mb=2048 -max_len=65535 -print_final_stats=1 \
+            -artifact_prefix=artifacts/ 2>&1 | tee fuzz_restore.log
+          echo "exit=${PIPESTATUS[0]}" | tee -a artifacts/summary.txt
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-restore-artifacts
+          path: |
+            artifacts
+            fuzz_extra_*.log
+          if-no-files-found: ignore
